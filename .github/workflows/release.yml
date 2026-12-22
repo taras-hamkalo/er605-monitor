@@ -29,12 +29,18 @@ jobs:
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --no-daemon
 
-      - name: Build Debug APK (or signed Release when keystore secrets are set)
+      - name: Build APK
         run: gradle assembleDebug --no-daemon
+
+      - name: Prepare versioned APK asset
+        run: |
+          TAG="${GITHUB_REF_NAME:-dev}"
+          cp app/build/outputs/apk/debug/app-debug.apk "er605-monitor-${TAG}.apk"
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: "ER605 Monitor ${{ github.ref_name }}"
           generate_release_notes: true
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: er605-monitor-${{ github.ref_name }}.apk
