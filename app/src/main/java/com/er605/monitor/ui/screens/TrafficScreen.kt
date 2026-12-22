@@ -18,10 +18,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.er605.monitor.data.model.TrafficSnapshot
 import com.er605.monitor.ui.Formatters
+import com.er605.monitor.ui.components.Er605Card
+import com.er605.monitor.ui.components.SectionHeader
+import com.er605.monitor.ui.components.SegmentedBar
+import com.er605.monitor.ui.components.StatusChip
 import com.er605.monitor.ui.theme.StatusBlue
 import com.er605.monitor.ui.theme.StatusGreen
 
@@ -60,93 +61,69 @@ fun TrafficScreen(
         return
     }
 
+    val refreshOptions = listOf(0, 5, 10)
+    val selectedIdx = refreshOptions.indexOf(autoRefreshSec).coerceAtLeast(0)
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Автооновлення:",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                listOf(0 to "Вимк", 5 to "5с", 10 to "10с").forEach { (sec, label) ->
-                    FilterChip(
-                        selected = autoRefreshSec == sec,
-                        onClick = { onAutoRefreshChange(sec) },
-                        label = { Text(label) },
-                    )
-                }
-            }
+            Spacer(Modifier.height(4.dp))
+            SegmentedBar(
+                labels = listOf("Авто: Вимк", "Авто: 5с", "Авто: 10с"),
+                selectedIndex = selectedIdx,
+                onSelect = { onAutoRefreshChange(refreshOptions[it]) },
+            )
         }
 
-        // Interfaces section header
+        // Interfaces section
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Інтерфейси (${snapshot?.interfaces?.size ?: 0})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(
-                    onClick = { confirmClearTarget = "ifstat" },
-                    enabled = !isActionRunning,
-                ) {
-                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Очистити")
-                }
-            }
+            SectionHeader(
+                title = "Інтерфейси (${snapshot?.interfaces?.size ?: 0})",
+                trailing = {
+                    TextButton(
+                        onClick = { confirmClearTarget = "ifstat" },
+                        enabled = !isActionRunning,
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Очистити", maxLines = 1)
+                    }
+                },
+            )
         }
 
         val ifList = snapshot?.interfaces.orEmpty()
         if (ifList.isEmpty()) {
             item {
-                Card(Modifier.fillMaxWidth()) {
+                Er605Card {
                     Text(
                         "Немає даних статистики інтерфейсів",
-                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         } else {
             itemsIndexed(ifList, key = { idx, it -> "if_${idx}_${it.zone}_${it.interfaceName}" }) { _, stat ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                Er605Card(contentPadding = 12.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = stat.interfaceName.ifBlank { stat.zone },
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            Text(
-                                text = stat.zone,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (stat.zone.isNotBlank()) {
+                                StatusChip(text = stat.zone.uppercase(), color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -168,61 +145,47 @@ fun TrafficScreen(
             }
         }
 
-        // Per-IP section header
+        // Per-IP section
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Трафік по IP (${snapshot?.ipStats?.size ?: 0})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(
-                    onClick = { confirmClearTarget = "ipstats" },
-                    enabled = !isActionRunning,
-                ) {
-                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Очистити")
-                }
-            }
+            SectionHeader(
+                title = "Трафік по IP (${snapshot?.ipStats?.size ?: 0})",
+                trailing = {
+                    TextButton(
+                        onClick = { confirmClearTarget = "ipstats" },
+                        enabled = !isActionRunning,
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Очистити", maxLines = 1)
+                    }
+                },
+            )
         }
 
         val ipList = snapshot?.ipStats.orEmpty().sortedByDescending { it.rxBps + it.txBps }
         if (ipList.isEmpty()) {
             item {
-                Card(Modifier.fillMaxWidth()) {
+                Er605Card {
                     Text(
                         text = if (snapshot?.ipStatEnabled == false) {
                             "IP-статистика вимкнена на роутері"
                         } else {
                             "Список IP-статистики порожній"
                         },
-                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         } else {
             itemsIndexed(ipList, key = { idx, it -> "ip_${idx}_${it.addr}" }) { _, item ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                Er605Card(contentPadding = 12.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = item.addr,
                             style = MaterialTheme.typography.titleSmall,
                             fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -276,26 +239,28 @@ fun TrafficScreen(
 private fun SpeedMetric(isDownload: Boolean, speed: String, total: String) {
     val tint = if (isDownload) StatusGreen else StatusBlue
     Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = if (isDownload) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(15.dp),
         )
         Column {
             Text(
                 text = speed,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
             )
             Text(
                 text = total,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
             )
         }
     }

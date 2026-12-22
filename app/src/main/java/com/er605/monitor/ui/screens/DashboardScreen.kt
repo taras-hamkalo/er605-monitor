@@ -2,11 +2,14 @@ package com.er605.monitor.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,16 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,11 +49,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.er605.monitor.data.model.DashboardSnapshot
 import com.er605.monitor.data.model.SwitchPortState
 import com.er605.monitor.data.model.WanSummary
 import com.er605.monitor.ui.Formatters
+import com.er605.monitor.ui.components.Er605Card
+import com.er605.monitor.ui.components.SectionHeader
+import com.er605.monitor.ui.components.StatusChip
 import com.er605.monitor.ui.theme.StatusAmber
 import com.er605.monitor.ui.theme.StatusBlue
 import com.er605.monitor.ui.theme.StatusGreen
@@ -63,6 +66,7 @@ import com.er605.monitor.ui.theme.StatusRed
 @Composable
 fun DashboardScreen(
     snapshot: DashboardSnapshot?,
+    pendingWanIds: Set<Int>,
     isLoading: Boolean,
     isActionRunning: Boolean,
     onConnectWan: (Int) -> Unit,
@@ -70,7 +74,7 @@ fun DashboardScreen(
     onReboot: () -> Unit,
 ) {
     var pendingWanAction by remember { mutableStateOf<Pair<WanSummary, Boolean>?>(null) }
-    var rebootStep by remember { mutableStateOf(0) } // 0=hidden, 1=first confirm, 2=type REBOOT
+    var rebootStep by remember { mutableStateOf(0) }
     var rebootConfirmText by remember { mutableStateOf("") }
 
     if (snapshot == null && isLoading) {
@@ -91,147 +95,203 @@ fun DashboardScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { Spacer(Modifier.height(4.dp)) }
+        item { Spacer(Modifier.height(2.dp)) }
 
-        // Router identity & uptime card
+        // Compact Router Header Card
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            Er605Card {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 Icons.Default.Router,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp),
                             )
-                            Column {
-                                Text(
-                                    text = snapshot.firmware.hardwareVersion.ifBlank { snapshot.firmware.model },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = "FW: ${snapshot.firmware.firmwareVersion.ifBlank { "—" }}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
-                        OutlinedButton(
-                            onClick = { rebootStep = 1 },
-                            enabled = !isActionRunning,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRed),
-                        ) {
-                            Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(4.dp))
-                            Text("Reboot")
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = snapshot.firmware.hardwareVersion.ifBlank { snapshot.firmware.model },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "FW ${snapshot.firmware.firmwareVersion.substringBefore(" Build").ifBlank { "—" }} · Uptime ${Formatters.formatUptime(snapshot.uptimeSeconds)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    OutlinedButton(
+                        onClick = { rebootStep = 1 },
+                        enabled = !isActionRunning,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRed),
                     ) {
-                        MetricPill("Uptime", Formatters.formatUptime(snapshot.uptimeSeconds))
-                        MetricPill("Час роутера", snapshot.routerTime.ifBlank { "—" })
+                        Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Reboot", maxLines = 1, softWrap = false)
                     }
                 }
             }
         }
 
-        // CPU & RAM card
+        // 2-Column CPU & RAM Metrics Grid
         item {
-            Card(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("CPU та Пам'ять", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        }
+                // CPU Card
+                Er605Card(modifier = Modifier.weight(1f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Avg ${snapshot.usage.averageCpuPercent.toInt()}% · RAM ${snapshot.usage.memUsagePercent.toInt()}%",
+                            text = "CPU (${snapshot.usage.coreUsage.size.coerceAtLeast(1)} ядра)",
                             style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-
-                    // RAM progress
-                    UsageBarRow("RAM", snapshot.usage.memUsagePercent, StatusBlue)
-
-                    // Per-core CPU bars
-                    snapshot.usage.coreUsage.forEach { (core, pct) ->
-                        val barColor = when {
-                            pct >= 80 -> StatusRed
-                            pct >= 55 -> StatusAmber
-                            else -> StatusGreen
-                        }
-                        UsageBarRow(core.uppercase(), pct, barColor)
-                    }
-
-                    // Sparkline from cpu_log if available
-                    val avgSeries = computeAverageSeries(snapshot.usage.coreHistory)
-                    if (avgSeries.size >= 2) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Історія CPU (середнє по ядрах)",
-                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        CpuSparkline(
-                            values = avgSeries,
+                        Text(
+                            text = "${snapshot.usage.averageCpuPercent.toInt()}%",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
+                                .height(34.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            val cores = snapshot.usage.coreUsage.entries.toList()
+                            if (cores.isEmpty()) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                )
+                            } else {
+                                cores.forEach { (_, pct) ->
+                                    val barColor = when {
+                                        pct >= 80 -> StatusRed
+                                        pct >= 55 -> StatusAmber
+                                        else -> StatusGreen
+                                    }
+                                    val frac = (pct / 100.0).toFloat().coerceIn(0.08f, 1f)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.BottomCenter,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .fillMaxHeight(frac)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(barColor)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // RAM Card
+                Er605Card(modifier = Modifier.weight(1f)) {
+                    val ramPct = snapshot.usage.memUsagePercent
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Пам'ять (RAM)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "${ramPct.toInt()}%",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { (ramPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = if (ramPct >= 85) StatusRed else StatusBlue,
+                        )
+                        Text(
+                            text = snapshot.routerTime.substringAfter(' ').ifBlank { "—" },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                         )
                     }
+                }
+            }
+        }
+
+        // Compact CPU History Sparkline
+        val avgSeries = computeAverageSeries(snapshot.usage.coreHistory)
+        if (avgSeries.size >= 2) {
+            item {
+                Er605Card(contentPadding = 12.dp) {
+                    Text(
+                        text = "Історія навантаження CPU",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    CpuSparkline(
+                        values = avgSeries,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                    )
                 }
             }
         }
 
         // WAN Interfaces section
         item {
-            Text(
-                text = "WAN-інтерфейси (${snapshot.wans.size})",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
+            SectionHeader("WAN-інтерфейси (${snapshot.wans.size})")
         }
 
         if (snapshot.wans.isEmpty()) {
             item {
-                Card(Modifier.fillMaxWidth()) {
+                Er605Card {
                     Text(
                         "WAN-інтерфейси не знайдено",
-                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -242,36 +302,26 @@ fun DashboardScreen(
                 WanCard(
                     wan = wan,
                     enabled = !isActionRunning,
+                    isTransitioning = wan.wanId in pendingWanIds,
                     onConnect = { pendingWanAction = wan to true },
                     onDisconnect = { pendingWanAction = wan to false },
                 )
             }
         }
 
-        // Switch physical ports section
+        // Physical Switch Ports
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            SectionHeader("Фізичні порти (${snapshot.ports.size})")
+        }
+
+        item {
+            Er605Card(contentPadding = 12.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.SettingsEthernet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Фізичні порти", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        snapshot.ports.forEach { port ->
-                            PortBadge(port = port, modifier = Modifier.weight(1f))
-                        }
+                    snapshot.ports.forEach { port ->
+                        PortTile(port = port, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -307,7 +357,7 @@ fun DashboardScreen(
         )
     }
 
-    // Double confirmation for Reboot (NEVER exposes factory reset)
+    // Double confirmation for Reboot
     if (rebootStep == 1) {
         AlertDialog(
             onDismissRequest = { rebootStep = 0 },
@@ -326,9 +376,7 @@ fun DashboardScreen(
                         rebootConfirmText = ""
                         rebootStep = 2
                     },
-                ) {
-                    Text("Продовжити")
-                }
+                ) { Text("Продовжити") }
             },
             dismissButton = {
                 TextButton(onClick = { rebootStep = 0 }) { Text("Скасувати") }
@@ -358,51 +406,11 @@ fun DashboardScreen(
                         rebootStep = 0
                         onReboot()
                     },
-                ) {
-                    Text("Перезавантажити")
-                }
+                ) { Text("Перезавантажити") }
             },
             dismissButton = {
                 TextButton(onClick = { rebootStep = 0 }) { Text("Скасувати") }
             },
-        )
-    }
-}
-
-@Composable
-private fun MetricPill(label: String, value: String) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun UsageBarRow(label: String, percent: Double, color: androidx.compose.ui.graphics.Color) {
-    val fraction = (percent / 100.0).toFloat().coerceIn(0f, 1f)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.size(width = 52.dp, height = 18.dp),
-        )
-        LinearProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier
-                .weight(1f)
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp)),
-            color = color,
-        )
-        Text(
-            text = "${percent.toInt()}%",
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
         )
     }
 }
@@ -432,73 +440,119 @@ private fun CpuSparkline(values: List<Double>, modifier: Modifier = Modifier) {
 private fun WanCard(
     wan: WanSummary,
     enabled: Boolean,
+    isTransitioning: Boolean,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+    val statusColor = when {
+        isTransitioning -> StatusAmber
+        wan.isUp -> StatusGreen
+        else -> StatusRed
+    }
+
+    Er605Card {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
-                            .background(if (wan.isUp) StatusGreen else StatusRed)
+                            .background(statusColor)
                     )
                     Text(
-                        text = "${wan.label} (${wan.proto.uppercase()})",
+                        text = "${wan.label} · ${wan.proto.uppercase()}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    text = if (wan.isUp) "UP" else "DOWN",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (wan.isUp) StatusGreen else StatusRed,
-                    fontWeight = FontWeight.Bold,
+
+                StatusChip(
+                    text = when {
+                        isTransitioning -> "ОНОВЛЕННЯ..."
+                        wan.isUp -> "UP"
+                        else -> "DOWN"
+                    },
+                    color = statusColor,
                 )
             }
 
-            Text(
-                text = "IP: ${wan.ipaddr.ifBlank { "—" }}   GW: ${wan.gateway.ifBlank { "—" }}",
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-            )
-            val dnsText = listOf(wan.dns1, wan.dns2).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "—" }
-            Text(
-                text = "DNS: $dnsText" + (wan.onlineState?.let { " · Online: $it" } ?: ""),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "IP: ${wan.ipaddr.ifBlank { "—" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "GW: ${wan.gateway.ifBlank { "—" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (wan.isUp) {
-                    OutlinedButton(onClick = onDisconnect, enabled = enabled) {
-                        Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                val dnsText = listOf(wan.dns1, wan.dns2).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "—" }
+                Text(
+                    text = "DNS: $dnsText",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+
+                if (isTransitioning) {
+                    OutlinedButton(
+                        onClick = {},
+                        enabled = false,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.size(6.dp))
-                        Text("Відключити")
+                        Text("Очікуємо...", maxLines = 1, softWrap = false)
+                    }
+                } else if (wan.isUp) {
+                    OutlinedButton(
+                        onClick = onDisconnect,
+                        enabled = enabled,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.size(5.dp))
+                        Text("Відключити", maxLines = 1, softWrap = false)
                     }
                 } else {
-                    Button(onClick = onConnect, enabled = enabled) {
-                        Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Підключити")
+                    Button(
+                        onClick = onConnect,
+                        enabled = enabled,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.size(5.dp))
+                        Text("Підключити", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -507,27 +561,38 @@ private fun WanCard(
 }
 
 @Composable
-private fun PortBadge(port: SwitchPortState, modifier: Modifier = Modifier) {
+private fun PortTile(port: SwitchPortState, modifier: Modifier = Modifier) {
     val up = port.isLinkUp
-    val bg = if (up) StatusGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
-    val fg = if (up) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant
+    val color = if (up) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant
+    val shape = RoundedCornerShape(10.dp)
+    val shortSpeed = when {
+        !up -> "—"
+        port.speed.contains("1000") -> "1G"
+        port.speed.contains("100") -> "100M"
+        port.speed.isNotBlank() -> port.speed
+        else -> "UP"
+    }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
+            .clip(shape)
+            .background(if (up) StatusGreen.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .border(1.dp, if (up) StatusGreen.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant, shape)
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = "P${port.port}",
             style = MaterialTheme.typography.labelMedium,
+            fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            color = fg,
+            color = color,
+            maxLines = 1,
         )
         Text(
-            text = if (up) port.speed.ifBlank { "UP" } else "Down",
+            text = shortSpeed,
             style = MaterialTheme.typography.labelSmall,
-            color = fg,
+            fontFamily = FontFamily.Monospace,
+            color = color,
             maxLines = 1,
         )
     }

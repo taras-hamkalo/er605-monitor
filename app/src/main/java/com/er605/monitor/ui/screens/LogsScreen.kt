@@ -11,14 +11,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,9 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.er605.monitor.data.model.LogPage
+import com.er605.monitor.ui.components.Er605Card
+import com.er605.monitor.ui.components.SegmentedBar
+import com.er605.monitor.ui.components.StatusChip
 import com.er605.monitor.ui.theme.StatusAmber
 import com.er605.monitor.ui.theme.StatusBlue
 import com.er605.monitor.ui.theme.StatusRed
@@ -46,7 +48,8 @@ fun LogsScreen(
     isLoading: Boolean,
     onLoadPage: (Int) -> Unit,
 ) {
-    var levelFilter by remember { mutableStateOf("ALL") }
+    val levelCodes = listOf("ALL", "ERROR", "WARNING", "INFO")
+    var levelIdx by remember { mutableStateOf(0) }
     var search by remember { mutableStateOf("") }
 
     if (logPage == null && isLoading) {
@@ -56,6 +59,7 @@ fun LogsScreen(
         return
     }
 
+    val levelFilter = levelCodes[levelIdx]
     val entries = logPage?.entries.orEmpty()
     val filtered = entries.filter { entry ->
         val matchesLevel = levelFilter == "ALL" || entry.level.equals(levelFilter, ignoreCase = true)
@@ -81,25 +85,26 @@ fun LogsScreen(
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text("Фільтр записів на сторінці...") },
+            placeholder = { Text("Фільтр записів на сторінці", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (search.isNotEmpty()) {
+                    IconButton(onClick = { search = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Очистити")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            listOf("ALL" to "Усі", "ERROR" to "Error", "WARNING" to "Warn", "INFO" to "Info").forEach { (code, label) ->
-                FilterChip(
-                    selected = levelFilter == code,
-                    onClick = { levelFilter = code },
-                    label = { Text(label) },
-                )
-            }
-        }
+        SegmentedBar(
+            labels = listOf("Усі", "Error", "Warn", "Info"),
+            selectedIndex = levelIdx,
+            onSelect = { levelIdx = it },
+        )
 
         // Pagination bar
         Row(
@@ -108,7 +113,7 @@ fun LogsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Усього записів: $totalLogs · Стор. $currentPage / $totalPages",
+                text = "Записів: $totalLogs · Стор. $currentPage / $totalPages",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -138,22 +143,15 @@ fun LogsScreen(
                     "WARNING", "WARN" -> StatusAmber
                     else -> StatusBlue
                 }
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+                Er605Card(contentPadding = 12.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
+                            StatusChip(
                                 text = "${log.level.uppercase()} · ${log.type}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
                                 color = levelColor,
                             )
                             Text(
@@ -161,6 +159,7 @@ fun LogsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                             )
                         }
                         Text(

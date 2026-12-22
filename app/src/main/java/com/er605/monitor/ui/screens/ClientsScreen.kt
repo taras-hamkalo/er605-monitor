@@ -1,5 +1,6 @@
 package com.er605.monitor.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,19 +13,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,19 +46,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.er605.monitor.data.api.Er605ApiClient
 import com.er605.monitor.data.model.ClientsSnapshot
+import com.er605.monitor.ui.Formatters
+import com.er605.monitor.ui.components.Er605Card
+import com.er605.monitor.ui.components.SegmentedBar
+import com.er605.monitor.ui.components.StatusChip
 import com.er605.monitor.ui.theme.StatusAmber
 import com.er605.monitor.ui.theme.StatusGreen
 import com.er605.monitor.ui.theme.StatusRed
 
-private enum class ClientsSubTab(val label: String) {
-    ACTIVE("Активні"),
-    RESERVATIONS("Резервації"),
-    BLOCKED("Блокування"),
+private enum class ClientsSubTab {
+    ACTIVE,
+    RESERVATIONS,
+    BLOCKED,
 }
 
 private data class MergedClient(
@@ -80,9 +94,9 @@ fun ClientsScreen(
 ) {
     var subTab by remember { mutableStateOf(ClientsSubTab.ACTIVE) }
     var query by remember { mutableStateOf("") }
-
-    var reserveDialogInitial by remember { mutableStateOf<Triple<String, String, String>?>(null) } // ip, mac, note
-    var pendingBlock by remember { mutableStateOf<Pair<String, String>?>(null) } // mac, name
+    var reserveDialogInitial by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var pendingBlock by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val clipboard = LocalClipboardManager.current
 
     if (snapshot == null && isLoading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -101,11 +115,11 @@ fun ClientsScreen(
         snapshot.dhcpClients.forEach { dhcp ->
             val normMac = Er605ApiClient.normalizeMac(dhcp.macaddr)
             result[normMac] = MergedClient(
-                name = dhcp.name.ifBlank { "Невідомий пристрій" },
+                name = Formatters.formatClientName(dhcp.name),
                 ip = dhcp.ipaddr,
                 mac = normMac,
-                iface = dhcp.interfaceName.ifBlank { "LAN" },
-                leaseTime = dhcp.leasetime,
+                iface = dhcp.interfaceName.ifBlank { "LAN" }.uppercase(),
+                leaseTime = Formatters.formatLeaseTime(dhcp.leasetime),
                 inArp = arpByMac.containsKey(normMac),
                 isReserved = reservedMacs.contains(normMac),
                 isBlocked = blockedMacs.contains(normMac),
@@ -115,10 +129,10 @@ fun ClientsScreen(
             val normMac = Er605ApiClient.normalizeMac(arp.mac)
             if (!result.containsKey(normMac)) {
                 result[normMac] = MergedClient(
-                    name = "ARP-клієнт (статичний IP)",
+                    name = "Статичний пристрій (ARP)",
                     ip = arp.ipaddr,
                     mac = normMac,
-                    iface = arp.interfaceName.ifBlank { "LAN" },
+                    iface = arp.interfaceName.ifBlank { "LAN" }.uppercase(),
                     leaseTime = "—",
                     inArp = true,
                     isReserved = reservedMacs.contains(normMac),
@@ -137,35 +151,37 @@ fun ClientsScreen(
             .padding(horizontal = 16.dp),
     ) {
         Spacer(Modifier.height(8.dp))
+
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Пошук за ім'ям, IP або MAC") },
+            placeholder = { Text("Пошук за ім'ям, IP або MAC", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Очистити")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ClientsSubTab.entries.forEach { tab ->
-                val count = when (tab) {
-                    ClientsSubTab.ACTIVE -> mergedClients.size
-                    ClientsSubTab.RESERVATIONS -> snapshot?.reservations?.size ?: 0
-                    ClientsSubTab.BLOCKED -> snapshot?.blockedMacs?.size ?: 0
-                }
-                FilterChip(
-                    selected = subTab == tab,
-                    onClick = { subTab = tab },
-                    label = { Text("${tab.label} ($count)") },
-                )
-            }
-        }
+        Spacer(Modifier.height(10.dp))
 
-        Spacer(Modifier.height(8.dp))
+        SegmentedBar(
+            labels = listOf(
+                "Активні · ${mergedClients.size}",
+                "Статичні · ${snapshot?.reservations?.size ?: 0}",
+                "Блок · ${snapshot?.blockedMacs?.size ?: 0}",
+            ),
+            selectedIndex = subTab.ordinal,
+            onSelect = { subTab = ClientsSubTab.entries[it] },
+        )
+
+        Spacer(Modifier.height(10.dp))
 
         when (subTab) {
             ClientsSubTab.ACTIVE -> {
@@ -175,76 +191,31 @@ fun ClientsScreen(
                         it.ip.lowercase().contains(normalizedQuery) ||
                         it.mac.lowercase().contains(normalizedQuery)
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(filtered, key = { idx, it -> "client_${idx}_${it.mac}" }) { _, client ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(client.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = buildString {
-                                            append(if (client.inArp) "ARP OK" else "DHCP")
-                                            if (client.isReserved) append(" · Static")
-                                            if (client.isBlocked) append(" · Blocked")
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = when {
-                                            client.isBlocked -> StatusRed
-                                            client.inArp -> StatusGreen
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                                Text(
-                                    text = "${client.ip}   ·   ${client.mac}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                Text(
-                                    text = "Інтерфейс: ${client.iface} · Оренда: ${client.leaseTime}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                ) {
-                                    if (!client.isReserved) {
-                                        OutlinedButton(
-                                            onClick = { reserveDialogInitial = Triple(client.ip, client.mac, client.name) },
-                                            enabled = !isActionRunning,
-                                        ) {
-                                            Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.size(4.dp))
-                                            Text("Резервувати")
-                                        }
-                                    }
-                                    if (!client.isBlocked) {
-                                        OutlinedButton(
-                                            onClick = { pendingBlock = client.mac to client.name },
-                                            enabled = !isActionRunning,
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRed),
-                                        ) {
-                                            Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.size(4.dp))
-                                            Text("Блокувати")
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                if (filtered.isEmpty()) {
+                    Er605Card {
+                        Text(
+                            text = "Клієнтів за запитом не знайдено",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    item { Spacer(Modifier.height(16.dp)) }
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(filtered, key = { idx, it -> "client_${idx}_${it.mac}" }) { _, client ->
+                            ActiveClientCard(
+                                client = client,
+                                actionsEnabled = !isActionRunning,
+                                onCopyIp = { clipboard.setText(AnnotatedString(client.ip)) },
+                                onCopyMac = { clipboard.setText(AnnotatedString(client.mac)) },
+                                onReserve = {
+                                    val defaultNote = if (client.name.startsWith("Пристрій") || client.name.startsWith("Статичний")) "" else client.name
+                                    reserveDialogInitial = Triple(client.ip, client.mac, defaultNote)
+                                },
+                                onBlock = { pendingBlock = client.mac to client.name },
+                            )
+                        }
+                        item { Spacer(Modifier.height(16.dp)) }
+                    }
                 }
             }
 
@@ -255,52 +226,71 @@ fun ClientsScreen(
                         it.ip.lowercase().contains(normalizedQuery) ||
                         it.mac.lowercase().contains(normalizedQuery)
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         Button(
-                            onClick = { reserveDialogInitial = Triple("192.168.0.", "", "") },
+                            onClick = { reserveDialogInitial = Triple("192.168.68.", "", "") },
                             enabled = !isActionRunning,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
-                            Text("Додати DHCP-резервацію")
+                            Text("Додати DHCP-резервацію", maxLines = 1)
                         }
                     }
-                    itemsIndexed(list, key = { idx, it -> "res_${idx}_${it.id}_${it.mac}" }) { _, res ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = res.note.ifBlank { res.ip },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = "${res.ip} · ${res.mac}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
-                                Switch(
-                                    checked = res.enable,
-                                    enabled = !isActionRunning,
-                                    onCheckedChange = { onToggleReservation(res.mac, it) },
+                    if (list.isEmpty()) {
+                        item {
+                            Er605Card {
+                                Text(
+                                    text = "Статичних резервацій поки немає",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                IconButton(
-                                    onClick = { onDeleteReservation(res.mac) },
-                                    enabled = !isActionRunning,
+                            }
+                        }
+                    } else {
+                        itemsIndexed(list, key = { idx, it -> "res_${idx}_${it.id}_${it.mac}" }) { _, res ->
+                            Er605Card {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Видалити", tint = StatusRed)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = res.note.ifBlank { res.ip },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = res.ip,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                        Text(
+                                            text = res.mac,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = res.enable,
+                                        enabled = !isActionRunning,
+                                        onCheckedChange = { onToggleReservation(res.mac, it) },
+                                    )
+                                    IconButton(
+                                        onClick = { onDeleteReservation(res.mac) },
+                                        enabled = !isActionRunning,
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Видалити", tint = StatusRed)
+                                    }
                                 }
                             }
                         }
@@ -316,26 +306,28 @@ fun ClientsScreen(
                         it.name.lowercase().contains(normalizedQuery) ||
                         it.mac.lowercase().contains(normalizedQuery)
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        ) {
+                        Er605Card {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("MAC-фільтрація", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        "MAC-фільтрація",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                     Text(
                                         text = if (mode?.enable == true) {
                                             "Увімкнено (режим: ${mode.filterMode})"
                                         } else {
-                                            "Вимкнено — правила чорного списку не застосовуються"
+                                            "Вимкнено — чорний список не блокує пристрої"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (mode?.enable == true) StatusGreen else StatusAmber,
@@ -352,36 +344,43 @@ fun ClientsScreen(
 
                     if (blocked.isEmpty()) {
                         item {
-                            Card(Modifier.fillMaxWidth()) {
+                            Er605Card {
                                 Text(
                                     "Заблокованих MAC-адрес немає",
-                                    modifier = Modifier.padding(16.dp),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     } else {
                         itemsIndexed(blocked, key = { idx, it -> "blk_${idx}_${it.mac}" }) { _, entry ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            ) {
+                            Er605Card {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Column {
-                                        Text(entry.name.ifBlank { "Заблокований пристрій" }, fontWeight = FontWeight.Bold)
-                                        Text(entry.mac, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = entry.name.ifBlank { "Заблокований пристрій" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = entry.mac,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                     OutlinedButton(
                                         onClick = { onUnblockMac(entry.mac) },
                                         enabled = !isActionRunning,
+                                        shape = RoundedCornerShape(10.dp),
                                     ) {
-                                        Text("Розблокувати")
+                                        Text("Зняти", maxLines = 1)
                                     }
                                 }
                             }
@@ -432,7 +431,7 @@ fun ClientsScreen(
             text = {
                 Text(
                     "Додати $name ($mac) до чорного списку MAC-фільтра?" +
-                        if (filterOff) "\n\nЗверніть увагу: глобальний MAC-фільтр зараз вимкнено — увімкніть його на вкладці «Блокування», щоб правило запрацювало."
+                        if (filterOff) "\n\nЗверніть увагу: глобальний MAC-фільтр зараз вимкнено — увімкніть його на вкладці «Блок», щоб правило запрацювало."
                         else ""
                 )
             },
@@ -449,5 +448,166 @@ fun ClientsScreen(
                 TextButton(onClick = { pendingBlock = null }) { Text("Скасувати") }
             },
         )
+    }
+}
+
+@Composable
+private fun ActiveClientCard(
+    client: MergedClient,
+    actionsEnabled: Boolean,
+    onCopyIp: () -> Unit,
+    onCopyMac: () -> Unit,
+    onReserve: () -> Unit,
+    onBlock: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Er605Card(contentPadding = 12.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    client.isBlocked -> StatusRed
+                                    client.inArp -> StatusGreen
+                                    else -> MaterialTheme.colorScheme.outline
+                                }
+                            )
+                    )
+                    Text(
+                        text = client.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val chipText = buildString {
+                        append(if (client.inArp) "ARP" else "DHCP")
+                        if (client.isReserved) append(" · ★")
+                        if (client.isBlocked) append(" · Блок")
+                    }
+                    val chipColor = when {
+                        client.isBlocked -> StatusRed
+                        client.inArp -> StatusGreen
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    StatusChip(text = chipText, color = chipColor)
+
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            enabled = actionsEnabled,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Дії",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Копіювати IP") },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onCopyIp()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Копіювати MAC") },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onCopyMac()
+                                },
+                            )
+                            if (!client.isReserved || !client.isBlocked) {
+                                HorizontalDivider()
+                            }
+                            if (!client.isReserved) {
+                                DropdownMenuItem(
+                                    text = { Text("Зарезервувати IP") },
+                                    leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onReserve()
+                                    },
+                                )
+                            }
+                            if (!client.isBlocked) {
+                                DropdownMenuItem(
+                                    text = { Text("Заблокувати MAC", color = StatusRed) },
+                                    leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, tint = StatusRed, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onBlock()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = client.ip,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+                Text(
+                    text = client.mac,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = client.iface,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Оренда: ${client.leaseTime}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }

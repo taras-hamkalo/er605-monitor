@@ -41,4 +41,24 @@ object Formatters {
         if (key.length <= 16) return key
         return "${key.take(8)}…${key.takeLast(6)}"
     }
+
+    fun formatClientName(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.isEmpty() || trimmed == "--" || trimmed == "-" || trimmed == "*") {
+            "Пристрій без імені"
+        } else {
+            trimmed
+        }
+    }
+
+    fun formatLeaseTime(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "--" || trimmed == "-") return "—"
+        if (trimmed.equals("Permanent", ignoreCase = true)) return "Статичний"
+        val parts = trimmed.split(':')
+        if (parts.size == 3 && parts.all { it.toIntOrNull() != null }) {
+            return parts.joinToString(":") { it.padStart(2, '0') }
+        }
+        return trimmed
+    }
 }

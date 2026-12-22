@@ -82,6 +82,7 @@ data class AppUiState(
 
     // Screen snapshots
     val dashboard: DashboardSnapshot? = null,
+    val pendingWanIds: Set<Int> = emptySet(),
     val traffic: TrafficSnapshot? = null,
     val trafficAutoRefreshSec: Int = 0,
     val clients: ClientsSnapshot? = null,
@@ -100,6 +101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var repository: RouterRepository = LiveRouterRepository(apiClient)
     private var autoRefreshJob: Job? = null
+    private var lastRefreshMs: Long = 0L
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -423,13 +425,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (needsInitialLoad) refreshCurrentTab()
     }
 
-    fun refreshCurrentTab() {
+    fun refreshCurrentTab(silent: Boolean = false) {
         when (_uiState.value.selectedTab) {
-            MainTab.DASHBOARD -> loadDashboard()
-            MainTab.TRAFFIC -> loadTraffic()
-            MainTab.CLIENTS -> loadClients()
-            MainTab.VPN -> loadVpn()
-            MainTab.LOGS -> loadLogs(_uiState.value.logsPage)
+            MainTab.DASHBOARD -> loadDashboard(silent = silent)
+            MainTab.TRAFFIC -> loadTraffic(silent = silent)
+            MainTab.CLIENTS -> loadClients(silent = silent)
+            MainTab.VPN -> loadVpn(silent = silent)
+            MainTab.LOGS -> loadLogs(_uiState.value.logsPage, silent = silent)
+        }
+    }
+
+    /**
+     * Silently refreshes the active tab when returning from another app if >= 3s passed,
+     * so async state transitions (like WAN connect/disconnect) are always up to date.
+     */
+    fun onAppResumed() {
+        val state = _uiState.value
+        if (!state.isLoggedIn || state.isLoading || state.isActionRunning) return
+        if (System.currentTimeMillis() - lastRefreshMs >= 3_000L) {
+            refreshCurrentTab(silent = true)
         }
     }
 
@@ -461,7 +475,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Read loaders ----
 
-    private fun loadDashboard() = runRead {
+    private fun loadDashboard(silent: Boolean = false) = runRead(silent = silent) {
         val data = repository.fetchDashboard()
         _uiState.update { it.copy(dashboard = data) }
     }
@@ -471,17 +485,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(traffic = data) }
     }
 
-    private fun loadClients() = runRead {
+    private fun loadClients(silent: Boolean = false) = runRead(silent = silent) {
         val data = repository.fetchClients()
         _uiState.update { it.copy(clients = data) }
     }
 
-    private fun loadVpn() = runRead {
+    private fun loadVpn(silent: Boolean = false) = runRead(silent = silent) {
         val data = repository.fetchVpn()
         _uiState.update { it.copy(vpn = data) }
     }
 
-    fun loadLogs(pageNum: Int) = runRead {
+    fun loadLogs(pageNum: Int, silent: Boolean = false) = runRead(silent = silent) {
         val safePage = pageNum.coerceAtLeast(1)
         val page = repository.fetchLogs(pageNum = safePage, pageSize = 50)
         _uiState.update { it.copy(logs = page, logsPage = safePage) }
@@ -492,6 +506,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (!silent) _uiState.update { it.copy(isLoading = true, errorBanner = null) }
             try {
                 block()
+                lastRefreshMs = System.currentTimeMillis()
                 _uiState.update { it.copy(isLoading = false) }
             } catch (e: Exception) {
                 handleRuntimeError(e)
@@ -501,23 +516,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Write actions ----
 
-    fun connectWan(wanId: Int) = runWrite("Команду підключення WAN$wanId відправлено") {
-        repository.connectWan(wanId)
-        val data = repository.fetchDashboard()
-        _uiState.update { it.copy(dashboard = data) }
-    }
+    fun connectWan(wanId: Int) = toggleWanWithPolling(wanId = wanId, targetUp = true)
 
-    fun disconnectWan(wanId: Int) = runWrite("Команду відключення WAN$wanId відправлено") {
-        repository.disconnectWan(wanId)
-        val data = repository.fetchDashboard()
-        _uiState.update { it.copy(dashboard = data) }
+    fun disconnectWan(wanId: Int) = toggleWanWithPolling(wanId = wanId, targetUp = false)
+
+    private fun toggleWanWithPolling(wanId: Int, targetUp: Boolean) {
+        if (_uiState.value.isActionRunning || wanId in _uiState.value.pendingWanIds) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isActionRunning = true,
+                    pendingWanIds = it.pendingWanIds + wanId,
+                    errorBanner = null,
+                )
+            }
+            try {
+                if (targetUp) repository.connectWan(wanId) else repository.disconnectWan(wanId)
+
+                // ER605 applies WAN link changes asynchronously (typically 1.5-5s).
+                // Poll gently with backoff until the target state is observed.
+                var reachedTarget = false
+                val pollDelays = listOf(1_500L, 2_000L, 2_500L, 3_000L, 4_000L)
+                for (waitMs in pollDelays) {
+                    delay(waitMs)
+                    val snapshot = repository.fetchDashboard()
+                    lastRefreshMs = System.currentTimeMillis()
+                    _uiState.update { it.copy(dashboard = snapshot) }
+                    val currentWan = snapshot.wans.firstOrNull { it.wanId == wanId }
+                    if (currentWan == null || currentWan.isUp == targetUp) {
+                        reachedTarget = true
+                        break
+                    }
+                }
+
+                val msg = when {
+                    reachedTarget && targetUp -> "WAN$wanId підключено"
+                    reachedTarget && !targetUp -> "WAN$wanId відключено"
+                    else -> "Команду для WAN$wanId надіслано; інтерфейс ще перемикається"
+                }
+                _uiState.update {
+                    it.copy(
+                        isActionRunning = false,
+                        pendingWanIds = it.pendingWanIds - wanId,
+                        snackbarMessage = msg,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(pendingWanIds = it.pendingWanIds - wanId) }
+                handleRuntimeError(e)
+            }
+        }
     }
 
     fun toggleWireGuardPeer(peerId: String, enabled: Boolean) = runWrite(
         if (enabled) "WireGuard peer увімкнено" else "WireGuard peer вимкнено"
     ) {
         repository.setWireGuardPeerEnabled(peerId, enabled)
+        delay(800L)
         val data = repository.fetchVpn()
+        lastRefreshMs = System.currentTimeMillis()
         _uiState.update { it.copy(vpn = data) }
     }
 
@@ -525,7 +582,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) "WireGuard інтерфейс увімкнено" else "WireGuard інтерфейс вимкнено"
     ) {
         repository.setWireGuardInterfaceEnabled(interfaceId, enabled)
+        delay(800L)
         val data = repository.fetchVpn()
+        lastRefreshMs = System.currentTimeMillis()
         _uiState.update { it.copy(vpn = data) }
     }
 

@@ -34,6 +34,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -41,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.er605.monitor.ui.MainTab
@@ -71,6 +75,17 @@ class MainActivity : ComponentActivity() {
 private fun Er605MonitorApp(viewModel: MainViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
@@ -131,7 +146,7 @@ private fun Er605MonitorApp(viewModel: MainViewModel = viewModel()) {
                     },
                     actions = {
                         IconButton(
-                            onClick = viewModel::refreshCurrentTab,
+                            onClick = { viewModel.refreshCurrentTab() },
                             enabled = !state.isLoading && !state.isActionRunning,
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = "Оновити")
@@ -207,6 +222,7 @@ private fun Er605MonitorApp(viewModel: MainViewModel = viewModel()) {
             when (state.selectedTab) {
                 MainTab.DASHBOARD -> DashboardScreen(
                     snapshot = state.dashboard,
+                    pendingWanIds = state.pendingWanIds,
                     isLoading = state.isLoading,
                     isActionRunning = state.isActionRunning,
                     onConnectWan = viewModel::connectWan,
