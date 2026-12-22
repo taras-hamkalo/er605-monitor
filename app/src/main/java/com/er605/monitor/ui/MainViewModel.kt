@@ -10,6 +10,9 @@ import com.er605.monitor.data.model.DashboardSnapshot
 import com.er605.monitor.data.model.LogPage
 import com.er605.monitor.data.model.TrafficSnapshot
 import com.er605.monitor.data.model.VpnSnapshot
+import com.er605.monitor.data.model.WanSummary
+import com.er605.monitor.data.network.PublicIpInfo
+import com.er605.monitor.data.network.PublicIpLookupService
 import com.er605.monitor.data.repository.DemoRouterRepository
 import com.er605.monitor.data.repository.LiveRouterRepository
 import com.er605.monitor.data.repository.RouterRepository
@@ -83,6 +86,10 @@ data class AppUiState(
     // Screen snapshots
     val dashboard: DashboardSnapshot? = null,
     val pendingWanIds: Set<Int> = emptySet(),
+    val activePublicIp: PublicIpInfo? = null,
+    val wanIspMap: Map<Int, PublicIpInfo> = emptyMap(),
+    val isLoadingPublicIp: Boolean = false,
+    val publicIpError: String? = null,
     val traffic: TrafficSnapshot? = null,
     val trafficAutoRefreshSec: Int = 0,
     val clients: ClientsSnapshot? = null,
@@ -97,10 +104,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val credStore = SecureCredentialStore(application)
     private val apiClient = Er605ApiClient(pinStore = pinStore)
     private val updateManager = AppUpdateManager()
+    private val ipLookupService = PublicIpLookupService()
     private val appPrefs = application.getSharedPreferences("er605_app_settings", Application.MODE_PRIVATE)
 
     private var repository: RouterRepository = LiveRouterRepository(apiClient)
     private var autoRefreshJob: Job? = null
+    private var publicIpJob: Job? = null
     private var lastRefreshMs: Long = 0L
 
     private val _uiState = MutableStateFlow(AppUiState())
@@ -390,6 +399,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         stopAutoRefresh()
+        publicIpJob?.cancel()
+        publicIpJob = null
         viewModelScope.launch {
             runCatching { repository.logout() }
             _uiState.update {
@@ -397,6 +408,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isLoggedIn = false,
                     isDemoMode = false,
                     dashboard = null,
+                    activePublicIp = null,
+                    wanIspMap = emptyMap(),
+                    isLoadingPublicIp = false,
+                    publicIpError = null,
                     traffic = null,
                     clients = null,
                     vpn = null,
@@ -478,6 +493,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadDashboard(silent: Boolean = false) = runRead(silent = silent) {
         val data = repository.fetchDashboard()
         _uiState.update { it.copy(dashboard = data) }
+        refreshPublicIpInfo(wansOverride = data.wans)
+    }
+
+    /**
+     * Fetches the active external IP & ISP (2IP-style) and cached ISP labels for public WAN IPs.
+     * Runs independently so router monitoring stays responsive even when external internet is down.
+     */
+    fun refreshPublicIpInfo(wansOverride: List<WanSummary>? = null) {
+        val wans = wansOverride ?: _uiState.value.dashboard?.wans.orEmpty()
+        val isDemo = _uiState.value.isDemoMode
+        publicIpJob?.cancel()
+        publicIpJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingPublicIp = true, publicIpError = null) }
+
+            if (isDemo) {
+                delay(250L)
+                val upWans = wans.filter { it.isUp }
+                val demoIspMap = buildMap {
+                    wans.forEach { wan ->
+                        if (wan.isUp) {
+                            put(
+                                wan.wanId,
+                                if (wan.wanId == 1) {
+                                    PublicIpInfo(
+                                        ip = wan.ipaddr.ifBlank { "185.209.42.118" },
+                                        isp = "Kyivstar PJSC",
+                                        asn = "AS15895",
+                                        countryCode = "UA",
+                                        city = "Lviv",
+                                        source = "demo",
+                                    )
+                                } else {
+                                    PublicIpInfo(
+                                        ip = "98.97.144.61",
+                                        isp = "SpaceX Starlink",
+                                        asn = "AS14593",
+                                        countryCode = "PL",
+                                        city = "Warsaw",
+                                        source = "demo",
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+                val primaryUp = upWans.firstOrNull { it.wanId == 1 } ?: upWans.firstOrNull()
+                val activeInfo = primaryUp?.let { demoIspMap[it.wanId] }
+                _uiState.update {
+                    it.copy(
+                        isLoadingPublicIp = false,
+                        activePublicIp = activeInfo,
+                        wanIspMap = demoIspMap,
+                        publicIpError = if (activeInfo == null) "Немає активного WAN-з'єднання" else null,
+                    )
+                }
+                return@launch
+            }
+
+            var exitInfo: PublicIpInfo? = null
+            var exitError: String? = null
+            try {
+                exitInfo = ipLookupService.fetchCurrentExitIp()
+            } catch (e: Exception) {
+                exitError = e.message ?: "Немає доступу до сервісу визначення IP"
+            }
+
+            val updatedWanMap = _uiState.value.wanIspMap.toMutableMap()
+            val upWans = wans.filter { it.isUp }
+
+            // Drop ISP labels for disconnected WANs
+            val upWanIds = upWans.map { it.wanId }.toSet()
+            updatedWanMap.keys.retainAll(upWanIds)
+
+            for (wan in upWans) {
+                val ip = wan.ipaddr.trim()
+                if (ip.isBlank()) continue
+                if (exitInfo != null && ip == exitInfo.ip) {
+                    updatedWanMap[wan.wanId] = exitInfo
+                } else if (PublicIpLookupService.isPublicIpv4(ip)) {
+                    val lookedUp = ipLookupService.lookupPublicIpCached(ip)
+                    if (lookedUp != null) {
+                        updatedWanMap[wan.wanId] = lookedUp
+                    }
+                }
+            }
+
+            // If only one WAN is UP and behind CGNAT / private NAT, attribute the resolved exit ISP to it.
+            if (exitInfo != null && upWans.size == 1) {
+                val singleWan = upWans.first()
+                if (singleWan.wanId !in updatedWanMap && !PublicIpLookupService.isPublicIpv4(singleWan.ipaddr)) {
+                    updatedWanMap[singleWan.wanId] = exitInfo
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isLoadingPublicIp = false,
+                    activePublicIp = exitInfo ?: if (upWans.isEmpty()) null else it.activePublicIp,
+                    wanIspMap = updatedWanMap,
+                    publicIpError = exitError,
+                )
+            }
+        }
     }
 
     private fun loadTraffic(silent: Boolean = false) = runRead(silent = silent) {
@@ -536,10 +654,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // ER605 applies WAN link changes asynchronously (typically 1.5-5s).
                 // Poll gently with backoff until the target state is observed.
                 var reachedTarget = false
+                var latestSnapshot = _uiState.value.dashboard
                 val pollDelays = listOf(1_500L, 2_000L, 2_500L, 3_000L, 4_000L)
                 for (waitMs in pollDelays) {
                     delay(waitMs)
                     val snapshot = repository.fetchDashboard()
+                    latestSnapshot = snapshot
                     lastRefreshMs = System.currentTimeMillis()
                     _uiState.update { it.copy(dashboard = snapshot) }
                     val currentWan = snapshot.wans.firstOrNull { it.wanId == wanId }
@@ -561,6 +681,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         snackbarMessage = msg,
                     )
                 }
+                refreshPublicIpInfo(wansOverride = latestSnapshot?.wans)
             } catch (e: Exception) {
                 _uiState.update { it.copy(pendingWanIds = it.pendingWanIds - wanId) }
                 handleRuntimeError(e)
@@ -711,6 +832,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         stopAutoRefresh()
+        publicIpJob?.cancel()
         super.onCleared()
     }
 }

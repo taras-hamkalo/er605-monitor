@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -29,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -54,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import com.er605.monitor.data.model.DashboardSnapshot
 import com.er605.monitor.data.model.SwitchPortState
 import com.er605.monitor.data.model.WanSummary
+import com.er605.monitor.data.network.PublicIpInfo
+import com.er605.monitor.data.network.PublicIpLookupService
 import com.er605.monitor.ui.Formatters
 import com.er605.monitor.ui.components.Er605Card
 import com.er605.monitor.ui.components.SectionHeader
@@ -67,8 +71,13 @@ import com.er605.monitor.ui.theme.StatusRed
 fun DashboardScreen(
     snapshot: DashboardSnapshot?,
     pendingWanIds: Set<Int>,
+    activePublicIp: PublicIpInfo?,
+    wanIspMap: Map<Int, PublicIpInfo>,
+    isLoadingPublicIp: Boolean,
+    publicIpError: String?,
     isLoading: Boolean,
     isActionRunning: Boolean,
+    onRefreshPublicIp: () -> Unit,
     onConnectWan: (Int) -> Unit,
     onDisconnectWan: (Int) -> Unit,
     onReboot: () -> Unit,
@@ -281,6 +290,22 @@ fun DashboardScreen(
             }
         }
 
+        // Active External Internet Provider (2IP-style)
+        val exitMatch = resolveActiveExitMatch(
+            publicIp = activePublicIp,
+            wans = snapshot.wans,
+            isLoading = isLoadingPublicIp,
+        )
+        item(key = "active_exit_provider") {
+            ActiveExitProviderCard(
+                publicIp = activePublicIp,
+                exitMatch = exitMatch,
+                isLoading = isLoadingPublicIp,
+                errorMessage = publicIpError,
+                onRefresh = onRefreshPublicIp,
+            )
+        }
+
         // WAN Interfaces section
         item {
             SectionHeader("WAN-інтерфейси (${snapshot.wans.size})")
@@ -297,10 +322,15 @@ fun DashboardScreen(
                 }
             }
         } else {
-            items(snapshot.wans.size) { index ->
+            items(
+                count = snapshot.wans.size,
+                key = { idx -> "wan_${idx}_${snapshot.wans[idx].wanId}" },
+            ) { index ->
                 val wan = snapshot.wans[index]
                 WanCard(
                     wan = wan,
+                    ispInfo = wanIspMap[wan.wanId],
+                    isActiveExit = exitMatch.matchedWanId == wan.wanId,
                     enabled = !isActionRunning,
                     isTransitioning = wan.wanId in pendingWanIds,
                     onConnect = { pendingWanAction = wan to true },
@@ -436,9 +466,173 @@ private fun CpuSparkline(values: List<Double>, modifier: Modifier = Modifier) {
     }
 }
 
+private data class ActiveExitMatch(
+    val matchedWanId: Int?,
+    val badgeText: String,
+    val badgeColor: androidx.compose.ui.graphics.Color,
+)
+
+private fun resolveActiveExitMatch(
+    publicIp: PublicIpInfo?,
+    wans: List<WanSummary>,
+    isLoading: Boolean,
+): ActiveExitMatch {
+    if (publicIp == null) {
+        return if (isLoading) {
+            ActiveExitMatch(null, "ПЕРЕВІРКА...", StatusAmber)
+        } else {
+            ActiveExitMatch(null, "НЕДОСТУПНО", StatusRed)
+        }
+    }
+    val upWans = wans.filter { it.isUp }
+    val exactWan = upWans.firstOrNull { it.ipaddr.trim() == publicIp.ip.trim() }
+    if (exactWan != null) {
+        val color = if (exactWan.wanId == 1) StatusGreen else StatusAmber
+        return ActiveExitMatch(exactWan.wanId, "Через ${exactWan.label}", color)
+    }
+    if (upWans.size == 1) {
+        val singleWan = upWans.first()
+        if (!PublicIpLookupService.isPublicIpv4(singleWan.ipaddr)) {
+            val color = if (singleWan.wanId == 1) StatusGreen else StatusAmber
+            return ActiveExitMatch(singleWan.wanId, "Через ${singleWan.label} (NAT)", color)
+        }
+    }
+    return ActiveExitMatch(null, "Зовнішній / VPN", StatusBlue)
+}
+
+@Composable
+private fun ActiveExitProviderCard(
+    publicIp: PublicIpInfo?,
+    exitMatch: ActiveExitMatch,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRefresh: () -> Unit,
+) {
+    Er605Card {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(exitMatch.badgeColor)
+                    )
+                    Text(
+                        text = "Активний вихід в інтернет",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusChip(
+                        text = exitMatch.badgeText,
+                        color = exitMatch.badgeColor,
+                    )
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !isLoading,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Оновити провайдера",
+                                modifier = Modifier.size(17.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (publicIp != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = publicIp.displayProvider,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    if (publicIp.asn.isNotBlank()) {
+                        Text(
+                            text = publicIp.asn,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = publicIp.ip,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                    )
+                    if (publicIp.displayLocation.isNotBlank()) {
+                        Text(
+                            text = publicIp.displayLocation,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else if (isLoading) {
+                Text(
+                    text = "Визначаємо зовнішній IP та провайдера…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = errorMessage ?: "Не вдалося визначити зовнішній IP",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun WanCard(
     wan: WanSummary,
+    ispInfo: PublicIpInfo?,
+    isActiveExit: Boolean,
     enabled: Boolean,
     isTransitioning: Boolean,
     onConnect: () -> Unit,
@@ -458,7 +652,7 @@ private fun WanCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).padding(end = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -474,7 +668,14 @@ private fun WanCard(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (isActiveExit && wan.isUp) {
+                        StatusChip(
+                            text = "АКТИВНИЙ",
+                            color = StatusBlue,
+                        )
+                    }
                 }
 
                 StatusChip(
@@ -487,15 +688,32 @@ private fun WanCard(
                 )
             }
 
+            if (wan.isUp && ispInfo != null) {
+                Text(
+                    text = "Провайдер: ${ispInfo.displayProviderWithAsn}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                val ipLabel = when {
+                    wan.ipaddr.isBlank() -> "—"
+                    PublicIpLookupService.isCgnatIpv4(wan.ipaddr) -> "${wan.ipaddr} (CGNAT)"
+                    else -> wan.ipaddr
+                }
                 Text(
-                    text = "IP: ${wan.ipaddr.ifBlank { "—" }}",
+                    text = "IP: $ipLabel",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                 )
                 Text(
                     text = "GW: ${wan.gateway.ifBlank { "—" }}",

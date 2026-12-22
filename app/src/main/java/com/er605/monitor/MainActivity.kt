@@ -223,8 +223,13 @@ private fun Er605MonitorApp(viewModel: MainViewModel = viewModel()) {
                 MainTab.DASHBOARD -> DashboardScreen(
                     snapshot = state.dashboard,
                     pendingWanIds = state.pendingWanIds,
+                    activePublicIp = state.activePublicIp,
+                    wanIspMap = state.wanIspMap,
+                    isLoadingPublicIp = state.isLoadingPublicIp,
+                    publicIpError = state.publicIpError,
                     isLoading = state.isLoading,
                     isActionRunning = state.isActionRunning,
+                    onRefreshPublicIp = { viewModel.refreshPublicIpInfo() },
                     onConnectWan = viewModel::connectWan,
                     onDisconnectWan = viewModel::disconnectWan,
                     onReboot = viewModel::rebootRouter,
