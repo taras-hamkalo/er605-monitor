@@ -3,19 +3,53 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Subtle cyan circular accent ring within Pixel Circle safe zone -->
     <path
-        android:fillColor="#38BDF8"
-        android:pathData="M24,42 L84,42 A6,6 0 0,1 90,48 L90,64 A6,6 0 0,1 84,70 L24,70 A6,6 0 0,1 18,64 L18,48 A6,6 0 0,1 24,42 Z" />
-    <path
-        android:fillColor="#0F172A"
-        android:pathData="M28,52 h8 v8 h-8 z M41,52 h8 v8 h-8 z M54,52 h8 v8 h-8 z M67,52 h8 v8 h-8 z" />
+        android:fillColor="#00000000"
+        android:pathData="M54,22 A32,32 0 1,0 54,86 A32,32 0 1,0 54,22 Z"
+        android:strokeAlpha="0.28"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="1.6" />
+
+    <!-- Green online status LED dot -->
     <path
         android:fillColor="#22C55E"
-        android:pathData="M81,56 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+        android:pathData="M71.5,31.5 m-3.6,0 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0" />
+
+    <!-- Digit 6 -->
     <path
-        android:strokeColor="#38BDF8"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
         android:fillColor="#00000000"
-        android:pathData="M34,36 L34,26 M74,36 L74,26" />
+        android:pathData="M42,41.8 C40.6,39.8 38.8,39 36.6,39 C32.8,39 31,42.2 31,47.8 L31,52.6 C31,56.1 33.4,58.2 37,58.2 C40.6,58.2 43,56 43,52.8 C43,49.6 40.6,47.5 37,47.5 C34.3,47.5 32.1,48.8 31,50.8"
+        android:strokeColor="#F8FAFC"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.2" />
+
+    <!-- Digit 0 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,39 C58,39 60.2,41.8 60.2,48.6 C60.2,55.4 58,58.2 54,58.2 C50,58.2 47.8,55.4 47.8,48.6 C47.8,41.8 50,39 54,39 Z"
+        android:strokeColor="#F8FAFC"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.2" />
+
+    <!-- Digit 5 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M76.2,39.2 L66,39.2 L65.4,47.5 C66.8,46.6 68.5,46.2 70.6,46.2 C74.6,46.2 77,48.4 77,52.1 C77,55.9 74.2,58.2 70.2,58.2 C67.7,58.2 65.8,57.1 64.8,55.5"
+        android:strokeColor="#F8FAFC"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.2" />
+
+    <!-- Cyan network traffic pulse line -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,69.5 L41,69.5 L45.5,63.5 L51,75 L56.5,66 L61,69.5 L78,69.5"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
 </vector>
