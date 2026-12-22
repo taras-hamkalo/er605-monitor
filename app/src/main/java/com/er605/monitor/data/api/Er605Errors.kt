@@ -50,8 +50,17 @@ sealed class Er605Exception(override val message: String, cause: Throwable? = nu
     class GenericApiError(val errorCode: String, val detail: String = "Операція не вдалась") :
         Er605Exception("$detail (код $errorCode)")
 
-    class ServerLuaError(val httpCode: Int, val bodySnippet: String) :
-        Er605Exception("Помилка сервера роутера HTTP $httpCode: ${bodySnippet.take(160)}")
+    class ServerLuaError(
+        val httpCode: Int,
+        val bodySnippet: String,
+        val endpointPath: String = "",
+    ) : Er605Exception(
+        buildString {
+            append("Помилка сервера роутера HTTP $httpCode")
+            if (endpointPath.isNotBlank()) append(" [$endpointPath]")
+            append(": ${bodySnippet.take(160)}")
+        }
+    )
 
     class UntrustedCertificate(val certInfo: CertificateInfo) :
         Er605Exception("Невідомий самопідписаний сертифікат для ${certInfo.host}")

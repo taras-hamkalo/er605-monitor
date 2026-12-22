@@ -14,6 +14,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Security
@@ -41,6 +43,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -64,8 +68,11 @@ fun LoginScreen(
     onTrustCert: () -> Unit,
     onDismissTofu: () -> Unit,
     onOpenAbout: () -> Unit,
+    onRunDiagnostics: () -> Unit,
+    onDismissDiagnostics: () -> Unit,
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -230,6 +237,22 @@ fun LoginScreen(
                     ) {
                         Text("Відкрити Демо-режим (без роутера)")
                     }
+
+                    TextButton(
+                        onClick = onRunDiagnostics,
+                        enabled = !state.isAuthenticating && !state.isRunningDiagnostics,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (state.isRunningDiagnostics) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.size(6.dp))
+                            Text("Перевірка ендпоінтів...")
+                        } else {
+                            Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Діагностика підключення")
+                        }
+                    }
                 }
             }
 
@@ -248,6 +271,36 @@ fun LoginScreen(
                 )
             }
         }
+    }
+
+    state.diagnosticsOutput?.let { report ->
+        AlertDialog(
+            onDismissRequest = onDismissDiagnostics,
+            title = { Text("Діагностика підключення") },
+            text = {
+                Text(
+                    text = report,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(report))
+                        onDismissDiagnostics()
+                    }
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Копіювати")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissDiagnostics) { Text("Закрити") }
+            },
+        )
     }
 
     state.tofuPrompt?.let { prompt ->

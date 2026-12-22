@@ -113,6 +113,9 @@ class Er605ApiClient(
     @Volatile
     private var targetHost: String = "192.168.0.1"
 
+    @Volatile
+    private var luciPrefix: String = "/cgi-bin/luci/;stok="
+
     private val tofuTrustManager = TofuTrustManager(
         targetHostProvider = { targetHost },
         pinStore = pinStore,
@@ -120,6 +123,7 @@ class Er605ApiClient(
 
     private val httpClient: OkHttpClient by lazy {
         httpClientOverride ?: OkHttpClient.Builder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .cookieJar(cookieJar)
             .sslSocketFactory(tofuTrustManager.createSslSocketFactory(), tofuTrustManager)
             .hostnameVerifier(tofuTrustManager.createHostnameVerifier())
@@ -145,7 +149,13 @@ class Er605ApiClient(
         val parsed = withScheme.toHttpUrlOrNull()
             ?: throw Er605Exception.NetworkError("Некоректний URL роутера: $raw")
         targetHost = parsed.host
-        return withScheme
+        val isDefaultPort = (parsed.scheme == "https" && parsed.port == 443) ||
+            (parsed.scheme == "http" && parsed.port == 80)
+        return if (isDefaultPort) {
+            "${parsed.scheme}://${parsed.host}"
+        } else {
+            "${parsed.scheme}://${parsed.host}:${parsed.port}"
+        }
     }
 
     suspend fun login(rawUrl: String, username: String, password: String) {
@@ -155,6 +165,70 @@ class Er605ApiClient(
             performLoginLocked(creds)
             activeCredentials = creds
         }
+    }
+
+    /**
+     * Read-only diagnostic probe (no credentials sent) to pinpoint exact HTTP status and URL
+     * behavior on the user's router when troubleshooting 404/connection issues.
+     */
+    suspend fun runConnectionDiagnostics(rawUrl: String): String {
+        val baseUrl = normalizeBaseUrl(rawUrl)
+        val lines = mutableListOf<String>()
+        lines += "Target: $baseUrl"
+
+        val probes: List<Triple<String, String, FormBody?>> = listOf(
+            Triple("GET /webpages/login.html", "$baseUrl/webpages/login.html", null),
+            Triple(
+                "POST /cgi-bin/luci/;stok=/locale?form=lang",
+                "$baseUrl/cgi-bin/luci/;stok=/locale?form=lang",
+                FormBody.Builder().add("operation", "read").build(),
+            ),
+            Triple(
+                "POST /cgi-bin/luci;stok=/locale?form=lang",
+                "$baseUrl/cgi-bin/luci;stok=/locale?form=lang",
+                FormBody.Builder().add("operation", "read").build(),
+            ),
+            Triple(
+                "POST /cgi-bin/luci/;stok=/login?form=login (get)",
+                "$baseUrl/cgi-bin/luci/;stok=/login?form=login",
+                FormBody.Builder().add("data", """{"method":"get"}""").build(),
+            ),
+            Triple(
+                "POST /cgi-bin/luci;stok=/login?form=login (get)",
+                "$baseUrl/cgi-bin/luci;stok=/login?form=login",
+                FormBody.Builder().add("data", """{"method":"get"}""").build(),
+            ),
+        )
+
+        for ((label, url, formBody) in probes) {
+            val resultLine = withContext(Dispatchers.IO) {
+                try {
+                    val reqBuilder = Request.Builder()
+                        .url(url)
+                        .header("Accept", "application/json, text/plain, */*")
+                        .header("Origin", baseUrl)
+                        .header("Referer", "$baseUrl/webpages/login.html")
+                        .header("X-Requested-With", "XMLHttpRequest")
+                    if (formBody != null) reqBuilder.post(formBody) else reqBuilder.get()
+
+                    httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        val ct = resp.header("Content-Type").orEmpty()
+                        val body = SafeRedactor.redactPayload(resp.body?.string().orEmpty())
+                            .replace("\n", " ")
+                            .take(120)
+                        "$label -> HTTP ${resp.code} ($ct) $body"
+                    }
+                } catch (e: Throwable) {
+                    val mapped = mapTransportException(e)
+                    if (mapped is Er605Exception.UntrustedCertificate || mapped is Er605Exception.CertificateMismatch) {
+                        throw mapped
+                    }
+                    "$label -> ERROR: ${mapped.message}"
+                }
+            }
+            lines += resultLine
+        }
+        return lines.joinToString("\n")
     }
 
     suspend fun logout() {
@@ -190,10 +264,14 @@ class Er605ApiClient(
         cookieJar.clear()
         currentStok = null
 
-        // Step 1: Fetch fresh uptime (legacy `operation=read` body)
-        val localeEnvelope = postForm(
-            url = "${creds.baseUrl}/cgi-bin/luci/;stok=/locale?form=lang",
+        val loginReferer = "${creds.baseUrl}/webpages/login.html"
+
+        // Step 1: Fetch fresh uptime (legacy `operation=read` body), with automatic `;stok=` prefix fallback
+        val localeEnvelope = postWithPrefixFallback(
+            baseUrl = creds.baseUrl,
+            suffix = "/locale?form=lang",
             formBody = FormBody.Builder().add("operation", "read").build(),
+            referer = loginReferer,
         )
         checkEnvelopeError(localeEnvelope)
         val locale = localeEnvelope.result?.let {
@@ -205,11 +283,13 @@ class Er605ApiClient(
         }
 
         // Step 2: Fetch RSA public key [n, e]
-        val keyEnvelope = postForm(
-            url = "${creds.baseUrl}/cgi-bin/luci/;stok=/login?form=login",
+        val keyEnvelope = postWithPrefixFallback(
+            baseUrl = creds.baseUrl,
+            suffix = "/login?form=login",
             formBody = FormBody.Builder()
                 .add("data", """{"method":"get"}""")
                 .build(),
+            referer = loginReferer,
         )
         checkEnvelopeError(keyEnvelope)
         val keyArray = keyEnvelope.result?.jsonObject?.get("password")?.jsonArray
@@ -240,10 +320,12 @@ class Er605ApiClient(
             )
         }
         val loginEnvelope = postForm(
-            url = "${creds.baseUrl}/cgi-bin/luci/;stok=/login?form=login",
+            url = "${creds.baseUrl}${luciPrefix}/login?form=login",
             formBody = FormBody.Builder()
                 .add("data", loginPayload.toString())
                 .build(),
+            origin = creds.baseUrl,
+            referer = loginReferer,
         )
         checkEnvelopeError(loginEnvelope)
 
@@ -252,6 +334,24 @@ class Er605ApiClient(
             throw Er605Exception.GenericApiError("404", "Роутер не повернув токен сесії (stok)")
         }
         currentStok = stok
+    }
+
+    private suspend fun postWithPrefixFallback(
+        baseUrl: String,
+        suffix: String,
+        formBody: FormBody,
+        referer: String,
+    ): Er605Envelope {
+        val primary = luciPrefix
+        val alt = if (primary == "/cgi-bin/luci/;stok=") "/cgi-bin/luci;stok=" else "/cgi-bin/luci/;stok="
+        return try {
+            postForm("$baseUrl$primary$suffix", formBody, origin = baseUrl, referer = referer)
+        } catch (e: Er605Exception.ServerLuaError) {
+            if (e.httpCode != 404) throw e
+            val fallbackResult = postForm("$baseUrl$alt$suffix", formBody, origin = baseUrl, referer = referer)
+            luciPrefix = alt
+            fallbackResult
+        }
     }
 
     // ---- Authenticated Admin Call Helper (with single-flight auto-relogin on 703/704) ----
@@ -298,24 +398,45 @@ class Er605ApiClient(
         form: String,
         payload: JsonObject,
     ): Er605Envelope {
-        val url = "$baseUrl/cgi-bin/luci/;stok=$stok/admin/$module?form=$form"
+        val url = "$baseUrl${luciPrefix}$stok/admin/$module?form=$form"
         val body = FormBody.Builder()
             .add("data", payload.toString())
             .build()
-        return postForm(url, body)
+        return postForm(
+            url = url,
+            formBody = body,
+            origin = baseUrl,
+            referer = "$baseUrl/webpages/index.html",
+        )
     }
 
-    private suspend fun postForm(url: String, formBody: FormBody): Er605Envelope {
+    private suspend fun postForm(
+        url: String,
+        formBody: FormBody,
+        origin: String? = null,
+        referer: String? = null,
+    ): Er605Envelope {
+        val redactedPath = SafeRedactor.redactUrl(
+            url.toHttpUrlOrNull()?.let { u ->
+                buildString {
+                    append(u.encodedPath)
+                    u.encodedQuery?.let { append("?").append(it) }
+                }
+            } ?: url
+        )
+
         return requestThrottle.withPermit {
             withContext(Dispatchers.IO) {
-                val request = Request.Builder()
+                val requestBuilder = Request.Builder()
                     .url(url)
                     .post(formBody)
                     .header("Accept", "application/json, text/plain, */*")
-                    .build()
+                    .header("X-Requested-With", "XMLHttpRequest")
+                if (!origin.isNullOrBlank()) requestBuilder.header("Origin", origin)
+                if (!referer.isNullOrBlank()) requestBuilder.header("Referer", referer)
 
                 val response = try {
-                    httpClient.newCall(request).execute()
+                    httpClient.newCall(requestBuilder.build()).execute()
                 } catch (e: Throwable) {
                     throw mapTransportException(e)
                 }
@@ -326,10 +447,11 @@ class Er605ApiClient(
                         throw Er605Exception.ServerLuaError(
                             httpCode = resp.code,
                             bodySnippet = SafeRedactor.redactPayload(rawBody),
+                            endpointPath = redactedPath,
                         )
                     }
                     if (!resp.isSuccessful && rawBody.isBlank()) {
-                        throw Er605Exception.NetworkError("HTTP ${resp.code}")
+                        throw Er605Exception.NetworkError("HTTP ${resp.code} [$redactedPath]")
                     }
                     // Parse JSON regardless of Content-Type (ER605 sends text/html or text/plain)
                     try {
@@ -338,6 +460,7 @@ class Er605ApiClient(
                         throw Er605Exception.ServerLuaError(
                             httpCode = resp.code,
                             bodySnippet = SafeRedactor.redactPayload(rawBody),
+                            endpointPath = redactedPath,
                         )
                     }
                 }

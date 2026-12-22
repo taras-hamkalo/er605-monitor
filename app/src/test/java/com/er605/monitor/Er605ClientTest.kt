@@ -228,6 +228,51 @@ class Er605ClientTest {
         assertEquals("reboot", json["method"]?.jsonPrimitive?.content)
     }
 
+    @Test
+    fun normalizeBaseUrl_stripsWebpagesPathAndKeepsNonDefaultPort() {
+        assertEquals(
+            "https://192.168.68.1",
+            client.normalizeBaseUrl("https://192.168.68.1/webpages/login.html"),
+        )
+        assertEquals(
+            "https://192.168.68.1:8443",
+            client.normalizeBaseUrl("https://192.168.68.1:8443/webpages/index.html"),
+        )
+        assertEquals(
+            "https://192.168.68.1",
+            client.normalizeBaseUrl("192.168.68.1"),
+        )
+    }
+
+    @Test
+    fun login_fallsBackToNoSlashStokPrefixOn404() = runTest {
+        val baseUrl = server.url("").toString().trimEnd('/')
+        val nHex = "f".repeat(256)
+
+        // Primary `/cgi-bin/luci/;stok=/locale?form=lang` returns 404
+        server.enqueue(MockResponse().setResponseCode(404).setBody("<h1>Not Found</h1>"))
+        // Fallback `/cgi-bin/luci;stok=/locale?form=lang` succeeds
+        server.enqueue(MockResponse().setBody("""{"error_code":"0","result":{"uptime":"1111","model":"ER605"}}"""))
+        // Subsequent login requests automatically use the discovered fallback prefix
+        server.enqueue(MockResponse().setBody("""{"error_code":"0","result":{"password":["$nHex","010001"]}}"""))
+        server.enqueue(
+            MockResponse()
+                .setHeader("Set-Cookie", "sysauth=ok; path=/")
+                .setBody("""{"error_code":"0","result":{"stok":"0123456789abcdef0123456789abcdef"}}""")
+        )
+
+        client.login(baseUrl, "admin", "pass")
+        assertTrue(client.isAuthenticated)
+
+        val r1 = server.takeRequest()
+        val r2 = server.takeRequest()
+        val r3 = server.takeRequest()
+        assertEquals("/cgi-bin/luci/;stok=/locale?form=lang", r1.path)
+        assertEquals("/cgi-bin/luci;stok=/locale?form=lang", r2.path)
+        assertEquals("/cgi-bin/luci;stok=/login?form=login", r3.path)
+        assertTrue(r3.getHeader("Referer")!!.endsWith("/webpages/login.html"))
+    }
+
     private fun enqueueLoginSequence(nHex: String, stok: String) {
         server.enqueue(
             MockResponse()

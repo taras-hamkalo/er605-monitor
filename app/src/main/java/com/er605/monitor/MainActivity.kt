@@ -103,6 +103,8 @@ private fun Er605MonitorApp(viewModel: MainViewModel = viewModel()) {
             onTrustCert = viewModel::trustCertificateAndRetryLogin,
             onDismissTofu = viewModel::dismissTofuPrompt,
             onOpenAbout = viewModel::openAboutDialog,
+            onRunDiagnostics = viewModel::runDiagnostics,
+            onDismissDiagnostics = viewModel::dismissDiagnostics,
         )
         return
     }

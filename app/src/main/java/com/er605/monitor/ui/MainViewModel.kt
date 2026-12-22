@@ -60,6 +60,8 @@ data class AppUiState(
     val loginError: String? = null,
     val isLockedOut: Boolean = false,
     val tofuPrompt: TofuPrompt? = null,
+    val isRunningDiagnostics: Boolean = false,
+    val diagnosticsOutput: String? = null,
 
     // App version & self-upgrade dialog
     val showAboutDialog: Boolean = false,
@@ -125,6 +127,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissTofuPrompt() = _uiState.update { it.copy(tofuPrompt = null) }
     fun consumeSnackbar() = _uiState.update { it.copy(snackbarMessage = null) }
     fun dismissErrorBanner() = _uiState.update { it.copy(errorBanner = null) }
+    fun dismissDiagnostics() = _uiState.update { it.copy(diagnosticsOutput = null) }
+
+    fun runDiagnostics() {
+        val url = _uiState.value.routerUrl
+        if (_uiState.value.isRunningDiagnostics || url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningDiagnostics = true, diagnosticsOutput = null) }
+            try {
+                val report = apiClient.runConnectionDiagnostics(url)
+                _uiState.update { it.copy(isRunningDiagnostics = false, diagnosticsOutput = report) }
+            } catch (e: Er605Exception.UntrustedCertificate) {
+                _uiState.update {
+                    it.copy(isRunningDiagnostics = false, tofuPrompt = TofuPrompt.FirstUse(e.certInfo))
+                }
+            } catch (e: Er605Exception.CertificateMismatch) {
+                _uiState.update {
+                    it.copy(
+                        isRunningDiagnostics = false,
+                        tofuPrompt = TofuPrompt.Mismatch(e.expectedSha256, e.certInfo),
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRunningDiagnostics = false,
+                        diagnosticsOutput = "Помилка діагностики: ${e.message}",
+                    )
+                }
+            }
+        }
+    }
 
     // ---- App version & self-upgrade ----
 
