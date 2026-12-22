@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -124,7 +124,7 @@ fun TrafficScreen(
                 }
             }
         } else {
-            items(ifList, key = { "${it.zone}_${it.interfaceName}" }) { stat ->
+            itemsIndexed(ifList, key = { idx, it -> "if_${idx}_${it.zone}_${it.interfaceName}" }) { _, stat ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -209,7 +209,7 @@ fun TrafficScreen(
                 }
             }
         } else {
-            items(ipList, key = { it.addr }) { item ->
+            itemsIndexed(ipList, key = { idx, it -> "ip_${idx}_${it.addr}" }) { _, item ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

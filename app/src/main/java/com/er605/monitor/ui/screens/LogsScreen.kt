@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -132,7 +132,7 @@ fun LogsScreen(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(filtered, key = { "${it.key}_${it.time}" }) { log ->
+            itemsIndexed(filtered, key = { idx, it -> "log_${idx}_${it.key}_${it.time}" }) { _, log ->
                 val levelColor = when (log.level.uppercase()) {
                     "ERROR", "ERR", "CRIT", "ALERT", "EMERG" -> StatusRed
                     "WARNING", "WARN" -> StatusAmber

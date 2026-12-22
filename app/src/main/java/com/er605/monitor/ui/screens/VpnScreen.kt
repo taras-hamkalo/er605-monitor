@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,7 +63,7 @@ fun VpnScreen(
         if (wgIfaces.isEmpty()) {
             item { EmptyVpnCard("WireGuard інтерфейсів не налаштовано") }
         } else {
-            items(wgIfaces, key = { it.id.ifBlank { it.uciName } }) { iface ->
+            itemsIndexed(wgIfaces, key = { idx, it -> "wg_iface_${idx}_${it.id}_${it.uciName}" }) { _, iface ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -129,7 +129,7 @@ fun VpnScreen(
         if (wgPeers.isEmpty()) {
             item { EmptyVpnCard("WireGuard пірів не знайдено") }
         } else {
-            items(wgPeers, key = { it.id.ifBlank { it.uciName } }) { peer ->
+            itemsIndexed(wgPeers, key = { idx, it -> "wg_peer_${idx}_${it.id}_${it.uciName}" }) { _, peer ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -213,7 +213,7 @@ fun VpnScreen(
         if (ipsecList.isEmpty()) {
             item { EmptyVpnCard("Активних IPsec SA тунелів немає") }
         } else {
-            items(ipsecList, key = { "${it.name}_${it.spi}" }) { sa ->
+            itemsIndexed(ipsecList, key = { idx, it -> "ipsec_${idx}_${it.name}_${it.spi}" }) { _, sa ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -243,7 +243,7 @@ fun VpnScreen(
         if (ovpnList.isEmpty()) {
             item { EmptyVpnCard("Активних OpenVPN тунелів немає") }
         } else {
-            items(ovpnList, key = { "${it.name}_${it.remoteIp}" }) { tunnel ->
+            itemsIndexed(ovpnList, key = { idx, it -> "ovpn_${idx}_${it.name}_${it.remoteIp}" }) { _, tunnel ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

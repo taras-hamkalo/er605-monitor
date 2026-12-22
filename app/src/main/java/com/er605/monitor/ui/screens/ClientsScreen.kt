@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
@@ -176,7 +176,7 @@ fun ClientsScreen(
                         it.mac.lowercase().contains(normalizedQuery)
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(filtered, key = { it.mac }) { client ->
+                    itemsIndexed(filtered, key = { idx, it -> "client_${idx}_${it.mac}" }) { _, client ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -267,7 +267,7 @@ fun ClientsScreen(
                             Text("Додати DHCP-резервацію")
                         }
                     }
-                    items(list, key = { "${it.id}_${it.mac}" }) { res ->
+                    itemsIndexed(list, key = { idx, it -> "res_${idx}_${it.id}_${it.mac}" }) { _, res ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -361,7 +361,7 @@ fun ClientsScreen(
                             }
                         }
                     } else {
-                        items(blocked, key = { it.mac }) { entry ->
+                        itemsIndexed(blocked, key = { idx, it -> "blk_${idx}_${it.mac}" }) { _, entry ->
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
