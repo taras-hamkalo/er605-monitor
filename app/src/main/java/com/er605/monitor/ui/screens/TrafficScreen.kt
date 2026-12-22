@@ -1,9 +1,14 @@
 package com.er605.monitor.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +50,7 @@ import com.er605.monitor.ui.theme.StatusGreen
 @Composable
 fun TrafficScreen(
     snapshot: TrafficSnapshot?,
+    wanSpeedHistory: List<Pair<Long, Long>>,
     isLoading: Boolean,
     isActionRunning: Boolean,
     autoRefreshSec: Int,
@@ -77,6 +83,38 @@ fun TrafficScreen(
                 selectedIndex = selectedIdx,
                 onSelect = { onAutoRefreshChange(refreshOptions[it]) },
             )
+        }
+
+        if (wanSpeedHistory.size >= 2) {
+            item(key = "wan_speed_sparkline") {
+                val latest = wanSpeedHistory.last()
+                Er605Card(contentPadding = 12.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Динаміка WAN (RX / TX)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "↓ ${Formatters.formatBps(latest.first)}  ↑ ${Formatters.formatBps(latest.second)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    DualSpeedSparkline(
+                        samples = wanSpeedHistory,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                    )
+                }
+            }
         }
 
         // Interfaces section
@@ -148,7 +186,7 @@ fun TrafficScreen(
         // Per-IP section
         item {
             SectionHeader(
-                title = "Трафік по IP (${snapshot?.ipStats?.size ?: 0})",
+                title = "Трафік по пристроях (${snapshot?.ipStats?.size ?: 0})",
                 trailing = {
                     TextButton(
                         onClick = { confirmClearTarget = "ipstats" },
@@ -163,6 +201,7 @@ fun TrafficScreen(
         }
 
         val ipList = snapshot?.ipStats.orEmpty().sortedByDescending { it.rxBps + it.txBps }
+        val deviceMap = snapshot?.deviceNamesByIp.orEmpty()
         if (ipList.isEmpty()) {
             item {
                 Er605Card {
@@ -179,14 +218,44 @@ fun TrafficScreen(
             }
         } else {
             itemsIndexed(ipList, key = { idx, it -> "ip_${idx}_${it.addr}" }) { _, item ->
+                val identity = deviceMap[item.addr.trim()]
+                val deviceName = identity?.displayName.orEmpty()
+                val mac = identity?.mac.orEmpty()
                 Er605Card(contentPadding = 12.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = item.addr,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = deviceName.ifBlank { item.addr },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = if (deviceName.isBlank()) FontFamily.Monospace else FontFamily.Default,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                val sub = buildList {
+                                    if (deviceName.isNotBlank()) add(item.addr)
+                                    if (mac.isNotBlank()) add(mac)
+                                }.joinToString(" · ")
+                                if (sub.isNotBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (identity?.source == "Reservation") {
+                                StatusChip(text = "STATIC", color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -263,5 +332,37 @@ private fun SpeedMetric(isDownload: Boolean, speed: String, total: String) {
                 maxLines = 1,
             )
         }
+    }
+}
+
+@Composable
+private fun DualSpeedSparkline(
+    samples: List<Pair<Long, Long>>,
+    modifier: Modifier = Modifier,
+) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    Canvas(modifier = modifier) {
+        if (samples.size < 2) return@Canvas
+        val maxVal = samples.maxOf { maxOf(it.first, it.second) }.coerceAtLeast(1_000L).toFloat()
+        drawLine(gridColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
+        drawLine(gridColor, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 1f)
+
+        val stepX = size.width / (samples.size - 1).coerceAtLeast(1)
+        val rxPath = Path()
+        val txPath = Path()
+        samples.forEachIndexed { idx, (rx, tx) ->
+            val x = idx * stepX
+            val rxY = size.height - ((rx.toFloat() / maxVal).coerceIn(0f, 1f) * size.height)
+            val txY = size.height - ((tx.toFloat() / maxVal).coerceIn(0f, 1f) * size.height)
+            if (idx == 0) {
+                rxPath.moveTo(x, rxY)
+                txPath.moveTo(x, txY)
+            } else {
+                rxPath.lineTo(x, rxY)
+                txPath.lineTo(x, txY)
+            }
+        }
+        drawPath(rxPath, color = StatusGreen, style = Stroke(width = 3.5f, cap = StrokeCap.Round))
+        drawPath(txPath, color = StatusBlue, style = Stroke(width = 3.0f, cap = StrokeCap.Round))
     }
 }

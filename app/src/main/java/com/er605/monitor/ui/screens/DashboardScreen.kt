@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.er605.monitor.data.model.DashboardSnapshot
+import com.er605.monitor.data.model.MultiWanStatus
 import com.er605.monitor.data.model.SwitchPortState
 import com.er605.monitor.data.model.WanSummary
 import com.er605.monitor.data.network.PublicIpInfo
@@ -75,9 +77,12 @@ fun DashboardScreen(
     wanIspMap: Map<Int, PublicIpInfo>,
     isLoadingPublicIp: Boolean,
     publicIpError: String?,
+    biometricForCriticalActions: Boolean,
     isLoading: Boolean,
     isActionRunning: Boolean,
     onRefreshPublicIp: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onConfirmCriticalAction: (title: String, subtitle: String, onConfirmed: () -> Unit) -> Unit,
     onConnectWan: (Int) -> Unit,
     onDisconnectWan: (Int) -> Unit,
     onReboot: () -> Unit,
@@ -308,7 +313,16 @@ fun DashboardScreen(
 
         // WAN Interfaces section
         item {
-            SectionHeader("WAN-інтерфейси (${snapshot.wans.size})")
+            SectionHeader(
+                title = "WAN-інтерфейси (${snapshot.wans.size})",
+                trailing = {
+                    TextButton(onClick = onOpenDiagnostics) {
+                        Icon(Icons.Default.NetworkCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Ping / Trace", maxLines = 1)
+                    }
+                },
+            )
         }
 
         if (snapshot.wans.isEmpty()) {
@@ -336,6 +350,16 @@ fun DashboardScreen(
                     onConnect = { pendingWanAction = wan to true },
                     onDisconnect = { pendingWanAction = wan to false },
                 )
+            }
+        }
+
+        // Multi-WAN & Failover summary
+        val showMultiWan = snapshot.wans.size > 1 ||
+            snapshot.multiWan.loadBalanceGlobal ||
+            snapshot.multiWan.lineBackups.isNotEmpty()
+        if (showMultiWan) {
+            item(key = "multi_wan_status") {
+                MultiWanCard(multiWan = snapshot.multiWan)
             }
         }
 
@@ -375,7 +399,16 @@ fun DashboardScreen(
                 Button(
                     onClick = {
                         pendingWanAction = null
-                        if (connect) onConnectWan(wan.wanId) else onDisconnectWan(wan.wanId)
+                        if (connect) {
+                            onConnectWan(wan.wanId)
+                        } else if (biometricForCriticalActions) {
+                            onConfirmCriticalAction(
+                                "Відключити ${wan.label}",
+                                "Підтвердьте відбитком пальця відключення WAN",
+                            ) { onDisconnectWan(wan.wanId) }
+                        } else {
+                            onDisconnectWan(wan.wanId)
+                        }
                     }
                 ) {
                     Text(if (connect) "Підключити" else "Відключити")
@@ -387,7 +420,7 @@ fun DashboardScreen(
         )
     }
 
-    // Double confirmation for Reboot
+    // Double confirmation (or Biometric confirmation) for Reboot
     if (rebootStep == 1) {
         AlertDialog(
             onDismissRequest = { rebootStep = 0 },
@@ -403,10 +436,18 @@ fun DashboardScreen(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
                     onClick = {
-                        rebootConfirmText = ""
-                        rebootStep = 2
+                        if (biometricForCriticalActions) {
+                            rebootStep = 0
+                            onConfirmCriticalAction(
+                                "Перезавантажити ER605",
+                                "Підтвердьте відбитком пальця перезавантаження роутера",
+                            ) { onReboot() }
+                        } else {
+                            rebootConfirmText = ""
+                            rebootStep = 2
+                        }
                     },
-                ) { Text("Продовжити") }
+                ) { Text(if (biometricForCriticalActions) "Підтвердити відбитком" else "Продовжити") }
             },
             dismissButton = {
                 TextButton(onClick = { rebootStep = 0 }) { Text("Скасувати") }
@@ -698,6 +739,40 @@ private fun WanCard(
                 )
             }
 
+            if (!wan.onlineState.isNullOrBlank() || wan.onlineMode.isNotBlank()) {
+                val onlineUp = wan.onlineState.orEmpty().lowercase() in setOf("up", "on", "online", "ok", "1")
+                val onlineColor = when {
+                    wan.onlineState.isNullOrBlank() -> MaterialTheme.colorScheme.onSurfaceVariant
+                    onlineUp -> StatusGreen
+                    else -> StatusAmber
+                }
+                val modeText = wan.onlineMode.ifBlank { "auto" }.uppercase()
+                val targetText = if (wan.onlineTarget.isNotBlank()) " (${wan.onlineTarget})" else ""
+                val stateLabel = when {
+                    wan.onlineState.isNullOrBlank() -> "—"
+                    onlineUp -> "ONLINE"
+                    else -> wan.onlineState.uppercase()
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(onlineColor)
+                    )
+                    Text(
+                        text = "Online Detection: $stateLabel · $modeText$targetText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -771,6 +846,85 @@ private fun WanCard(
                         Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.size(5.dp))
                         Text("Підключити", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiWanCard(multiWan: MultiWanStatus) {
+    Er605Card(contentPadding = 12.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Multi-WAN та Failover",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                StatusChip(
+                    text = if (multiWan.loadBalanceGlobal) "LOAD BALANCE ON" else "BALANCE OFF",
+                    color = if (multiWan.loadBalanceGlobal) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (multiWan.loadBalanceGlobal) {
+                val modes = buildList {
+                    if (multiWan.applicationOptimized) add("App-Optimized")
+                    if (multiWan.bandwidthBased) add("Bandwidth-Based")
+                }.ifEmpty { listOf("Standard") }.joinToString(" · ")
+                Text(
+                    text = "Режим балансування: $modes",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (multiWan.lineBackups.isEmpty()) {
+                Text(
+                    text = "Правил Link Backup / Failover не налаштовано",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                multiWan.lineBackups.forEach { rule ->
+                    val masters = rule.masterLabels.joinToString("+").ifBlank { "WAN1" }
+                    val slave = rule.slaveLabel.ifBlank { "WAN2" }
+                    val modeDesc = listOf(rule.mode, rule.submode)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                        .ifBlank { "Failover" }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "$masters → $slave",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Link Backup ($modeDesc)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        StatusChip(
+                            text = if (rule.enabled) "ON" else "OFF",
+                            color = if (rule.enabled) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

@@ -4,16 +4,21 @@ import com.er605.monitor.data.api.Er605ApiClient
 import com.er605.monitor.data.model.ArpEntry
 import com.er605.monitor.data.model.ClientsSnapshot
 import com.er605.monitor.data.model.DashboardSnapshot
+import com.er605.monitor.data.model.DeviceIdentity
 import com.er605.monitor.data.model.DhcpClient
 import com.er605.monitor.data.model.DhcpReservation
+import com.er605.monitor.data.model.DiagnosticPollResult
+import com.er605.monitor.data.model.DiagnosticType
 import com.er605.monitor.data.model.FirmwareInfo
 import com.er605.monitor.data.model.IfStatEntry
 import com.er605.monitor.data.model.IpStatEntry
 import com.er605.monitor.data.model.IpsecSaEntry
+import com.er605.monitor.data.model.LineBackupRule
 import com.er605.monitor.data.model.LogEntry
 import com.er605.monitor.data.model.LogPage
 import com.er605.monitor.data.model.MacFilterEntry
 import com.er605.monitor.data.model.MacFilterMode
+import com.er605.monitor.data.model.MultiWanStatus
 import com.er605.monitor.data.model.OpenVpnTunnelEntry
 import com.er605.monitor.data.model.SwitchPortState
 import com.er605.monitor.data.model.SystemUsage
@@ -25,6 +30,56 @@ import com.er605.monitor.data.model.WireGuardPeer
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
+/**
+ * Merges DHCP reservations, DHCP active leases, and ARP table into a fast IP -> DeviceIdentity map
+ * so Traffic per-IP cards display human-friendly device names alongside IP and MAC.
+ */
+fun buildDeviceIdentityMap(
+    dhcpClients: List<DhcpClient>,
+    reservations: List<DhcpReservation>,
+    arpEntries: List<ArpEntry>,
+): Map<String, DeviceIdentity> {
+    val result = linkedMapOf<String, DeviceIdentity>()
+
+    fun cleanName(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.isBlank() || trimmed == "--" || trimmed == "*" || trimmed.equals("unknown", ignoreCase = true)) {
+            ""
+        } else {
+            trimmed
+        }
+    }
+
+    // 1. Lowest priority: ARP entries (gives MAC even for static IPs without DHCP)
+    for (arp in arpEntries) {
+        val ip = arp.ipaddr.trim()
+        if (ip.isBlank()) continue
+        result[ip] = DeviceIdentity(displayName = "", mac = arp.mac.trim(), source = "ARP")
+    }
+
+    // 2. Active DHCP leases (gives hostname + MAC)
+    for (client in dhcpClients) {
+        val ip = client.ipaddr.trim()
+        if (ip.isBlank()) continue
+        val prev = result[ip]
+        val name = cleanName(client.name).ifBlank { prev?.displayName.orEmpty() }
+        val mac = client.macaddr.trim().ifBlank { prev?.mac.orEmpty() }
+        result[ip] = DeviceIdentity(displayName = name, mac = mac, source = "DHCP")
+    }
+
+    // 3. Highest priority: DHCP static reservation notes (user-defined friendly labels)
+    for (res in reservations) {
+        val ip = res.ip.trim()
+        if (ip.isBlank()) continue
+        val prev = result[ip]
+        val note = cleanName(res.note).ifBlank { prev?.displayName.orEmpty() }
+        val mac = res.mac.trim().ifBlank { prev?.mac.orEmpty() }
+        result[ip] = DeviceIdentity(displayName = note, mac = mac, source = "Reservation")
+    }
+
+    return result
+}
+
 interface RouterRepository {
     val isDemoMode: Boolean
     val routerLabel: String
@@ -34,6 +89,23 @@ interface RouterRepository {
     suspend fun fetchClients(): ClientsSnapshot
     suspend fun fetchVpn(): VpnSnapshot
     suspend fun fetchLogs(pageNum: Int, pageSize: Int = 50): LogPage
+
+    suspend fun startDiagnostic(
+        type: DiagnosticType,
+        target: String,
+        iface: String,
+        count: Int = 4,
+        pktSize: Int = 64,
+        maxTtl: Int = 20,
+    ): DiagnosticPollResult
+
+    suspend fun pollDiagnostic(
+        type: DiagnosticType,
+        target: String,
+        iface: String,
+    ): DiagnosticPollResult
+
+    suspend fun stopDiagnostic()
 
     suspend fun connectWan(wanId: Int)
     suspend fun disconnectWan(wanId: Int)
@@ -65,6 +137,7 @@ class LiveRouterRepository(
         val time = api.getTimeSettings()
         val wans = api.getWanSummaries()
         val ports = api.getSwitchState()
+        val multiWan = runCatching { api.getMultiWanStatus() }.getOrDefault(MultiWanStatus())
         return DashboardSnapshot(
             firmware = firmware,
             uptimeSeconds = time.run,
@@ -72,6 +145,7 @@ class LiveRouterRepository(
             usage = usage,
             wans = wans,
             ports = ports,
+            multiWan = multiWan,
         )
     }
 
@@ -80,11 +154,20 @@ class LiveRouterRepository(
         val ifStats = api.getIfStatList()
         val ipEnabled = runCatching { api.getIpStatsSetting() }.getOrDefault(true)
         val ipStats = api.getIpStatsList()
+        val deviceNames = if (ipStats.isNotEmpty()) {
+            val dhcp = runCatching { api.getDhcpClients() }.getOrDefault(emptyList())
+            val reservations = runCatching { api.getDhcpReservations() }.getOrDefault(emptyList())
+            val arp = runCatching { api.getArpList() }.getOrDefault(emptyList())
+            buildDeviceIdentityMap(dhcp, reservations, arp)
+        } else {
+            emptyMap()
+        }
         return TrafficSnapshot(
             ifStatEnabled = ifEnabled,
             interfaces = ifStats,
             ipStatEnabled = ipEnabled,
             ipStats = ipStats,
+            deviceNamesByIp = deviceNames,
         )
     }
 
@@ -118,6 +201,23 @@ class LiveRouterRepository(
 
     override suspend fun fetchLogs(pageNum: Int, pageSize: Int): LogPage =
         api.getLogs(pageNum = pageNum, pageSize = pageSize)
+
+    override suspend fun startDiagnostic(
+        type: DiagnosticType,
+        target: String,
+        iface: String,
+        count: Int,
+        pktSize: Int,
+        maxTtl: Int,
+    ): DiagnosticPollResult = api.startDiagnostic(type, target, iface, count, pktSize, maxTtl)
+
+    override suspend fun pollDiagnostic(
+        type: DiagnosticType,
+        target: String,
+        iface: String,
+    ): DiagnosticPollResult = api.pollDiagnostic(type, target, iface)
+
+    override suspend fun stopDiagnostic() = api.stopDiagnostic()
 
     override suspend fun connectWan(wanId: Int) = api.connectWan(wanId)
     override suspend fun disconnectWan(wanId: Int) = api.disconnectWan(wanId)
@@ -229,8 +329,38 @@ class DemoRouterRepository : RouterRepository {
                 memUsagePercent = 37.0,
             ),
             wans = listOf(
-                WanSummary(1, "WAN1", "dhcp", wan1Up, if (wan1Up) "93.170.42.18" else "0.0.0.0", "255.255.255.0", "93.170.42.1", "1.1.1.1", "8.8.8.8", "AC-84-C6-10-20-01", if (wan1Up) "up" else "down"),
-                WanSummary(2, "WAN2 (Backup)", "dhcp", wan2Up, if (wan2Up) "10.144.8.12" else "0.0.0.0", "255.255.255.0", "10.144.8.1", "9.9.9.9", "", "AC-84-C6-10-20-02", if (wan2Up) "up" else "down"),
+                WanSummary(
+                    wanId = 1,
+                    label = "WAN1",
+                    proto = "dhcp",
+                    isUp = wan1Up,
+                    ipaddr = if (wan1Up) "93.170.42.18" else "0.0.0.0",
+                    netmask = "255.255.255.0",
+                    gateway = "93.170.42.1",
+                    dns1 = "1.1.1.1",
+                    dns2 = "8.8.8.8",
+                    macaddr = "AC-84-C6-10-20-01",
+                    onlineState = if (wan1Up) "up" else "down",
+                    interfaceName = "WAN1",
+                    onlineMode = "auto",
+                    onlineTarget = "1.1.1.1",
+                ),
+                WanSummary(
+                    wanId = 2,
+                    label = "WAN2 (Backup)",
+                    proto = "dhcp",
+                    isUp = wan2Up,
+                    ipaddr = if (wan2Up) "100.64.18.42" else "0.0.0.0",
+                    netmask = "255.255.255.0",
+                    gateway = "100.64.0.1",
+                    dns1 = "9.9.9.9",
+                    dns2 = "",
+                    macaddr = "AC-84-C6-10-20-02",
+                    onlineState = if (wan2Up) "up" else "down",
+                    interfaceName = "WAN2",
+                    onlineMode = "manual",
+                    onlineTarget = "8.8.8.8",
+                ),
             ),
             ports = listOf(
                 SwitchPortState("1", if (wan1Up) "up" else "down", "1000M", "Full", "off", "WAN"),
@@ -239,16 +369,36 @@ class DemoRouterRepository : RouterRepository {
                 SwitchPortState("4", "up", "1000M", "Full", "off", "LAN"),
                 SwitchPortState("5", "down", "--", "--", "off", "LAN"),
             ),
+            multiWan = MultiWanStatus(
+                loadBalanceGlobal = true,
+                applicationOptimized = true,
+                bandwidthBased = false,
+                lineBackups = listOf(
+                    LineBackupRule(
+                        masterLabels = listOf("WAN1"),
+                        slaveLabel = "WAN2",
+                        mode = "failover",
+                        submode = "any",
+                        enabled = true,
+                    )
+                ),
+            ),
         )
     }
 
     override suspend fun fetchTraffic(): TrafficSnapshot {
         delay(180)
+        val clients = fetchClients()
         return TrafficSnapshot(
             ifStatEnabled = true,
             interfaces = ifStats.toList(),
             ipStatEnabled = true,
             ipStats = ipStats.toList(),
+            deviceNamesByIp = buildDeviceIdentityMap(
+                dhcpClients = clients.dhcpClients,
+                reservations = clients.reservations,
+                arpEntries = clients.arpEntries,
+            ),
         )
     }
 
@@ -342,6 +492,63 @@ class DemoRouterRepository : RouterRepository {
         val to = (from + pageSize).coerceAtMost(demoLogs.size)
         val slice = if (from < demoLogs.size) demoLogs.subList(from, to) else emptyList()
         return LogPage(slice, pageNum, pageSize, demoLogs.size)
+    }
+
+    private var demoDiagStep = 0
+
+    override suspend fun startDiagnostic(
+        type: DiagnosticType,
+        target: String,
+        iface: String,
+        count: Int,
+        pktSize: Int,
+        maxTtl: Int,
+    ): DiagnosticPollResult {
+        delay(350)
+        demoDiagStep = 1
+        val via = iface.ifBlank { "WAN1" }
+        val header = if (type == DiagnosticType.PING) {
+            "PING $target via $via: $pktSize data bytes\n64 bytes from $target: seq=0 ttl=57 time=11.4 ms"
+        } else {
+            "traceroute to $target via $via, $maxTtl hops max\n 1  93.170.42.1  1.8 ms  1.6 ms  1.7 ms"
+        }
+        return DiagnosticPollResult(output = header, finished = false)
+    }
+
+    override suspend fun pollDiagnostic(
+        type: DiagnosticType,
+        target: String,
+        iface: String,
+    ): DiagnosticPollResult {
+        delay(450)
+        demoDiagStep++
+        val via = iface.ifBlank { "WAN1" }
+        val output = if (type == DiagnosticType.PING) {
+            """
+            PING $target via $via: 64 data bytes
+            64 bytes from $target: seq=0 ttl=57 time=11.4 ms
+            64 bytes from $target: seq=1 ttl=57 time=10.9 ms
+            64 bytes from $target: seq=2 ttl=57 time=12.1 ms
+            64 bytes from $target: seq=3 ttl=57 time=11.2 ms
+
+            --- $target ping statistics ---
+            4 packets transmitted, 4 packets received, 0% packet loss
+            round-trip min/avg/max = 10.9/11.4/12.1 ms
+            """.trimIndent()
+        } else {
+            """
+            traceroute to $target via $via, 20 hops max
+             1  93.170.42.1 (93.170.42.1)  1.8 ms  1.6 ms  1.7 ms
+             2  185.209.40.1 (185.209.40.1)  4.2 ms  4.1 ms  4.3 ms
+             3  ix-ua-gw.kyivstar.net  9.5 ms  9.3 ms  9.7 ms
+             4  $target ($target)  11.4 ms  11.1 ms  11.2 ms
+            """.trimIndent()
+        }
+        return DiagnosticPollResult(output = output, finished = demoDiagStep >= 2)
+    }
+
+    override suspend fun stopDiagnostic() {
+        demoDiagStep = 0
     }
 
     override suspend fun connectWan(wanId: Int) {

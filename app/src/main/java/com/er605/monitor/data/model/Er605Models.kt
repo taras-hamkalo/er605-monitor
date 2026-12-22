@@ -408,6 +408,37 @@ data class LogPage(
     val totalLogs: Int,
 )
 
+data class LineBackupRule(
+    val masterLabels: List<String> = emptyList(),
+    val slaveLabel: String = "",
+    val mode: String = "",
+    val submode: String = "",
+    val enabled: Boolean = false,
+)
+
+data class MultiWanStatus(
+    val loadBalanceGlobal: Boolean = false,
+    val applicationOptimized: Boolean = false,
+    val bandwidthBased: Boolean = false,
+    val lineBackups: List<LineBackupRule> = emptyList(),
+)
+
+data class DeviceIdentity(
+    val displayName: String,
+    val mac: String = "",
+    val source: String = "",
+)
+
+enum class DiagnosticType(val apiCode: String, val label: String) {
+    PING("0", "Ping"),
+    TRACEROUTE("1", "Traceroute"),
+}
+
+data class DiagnosticPollResult(
+    val output: String,
+    val finished: Boolean,
+)
+
 data class WanSummary(
     val wanId: Int,
     val label: String,
@@ -420,6 +451,9 @@ data class WanSummary(
     val dns2: String,
     val macaddr: String,
     val onlineState: String?,
+    val interfaceName: String = "",
+    val onlineMode: String = "",
+    val onlineTarget: String = "",
 )
 
 data class DashboardSnapshot(
@@ -429,6 +463,7 @@ data class DashboardSnapshot(
     val usage: SystemUsage,
     val wans: List<WanSummary>,
     val ports: List<SwitchPortState>,
+    val multiWan: MultiWanStatus = MultiWanStatus(),
 )
 
 data class TrafficSnapshot(
@@ -436,6 +471,7 @@ data class TrafficSnapshot(
     val interfaces: List<IfStatEntry>,
     val ipStatEnabled: Boolean,
     val ipStats: List<IpStatEntry>,
+    val deviceNamesByIp: Map<String, DeviceIdentity> = emptyMap(),
 )
 
 data class ClientsSnapshot(

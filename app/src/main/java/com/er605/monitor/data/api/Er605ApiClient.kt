@@ -3,17 +3,21 @@ package com.er605.monitor.data.api
 import com.er605.monitor.data.model.ArpEntry
 import com.er605.monitor.data.model.DhcpClient
 import com.er605.monitor.data.model.DhcpReservation
+import com.er605.monitor.data.model.DiagnosticPollResult
+import com.er605.monitor.data.model.DiagnosticType
 import com.er605.monitor.data.model.Er605Envelope
 import com.er605.monitor.data.model.FirmwareInfo
 import com.er605.monitor.data.model.IfStatEntry
 import com.er605.monitor.data.model.InterfaceStatusItem
 import com.er605.monitor.data.model.IpStatEntry
 import com.er605.monitor.data.model.IpsecSaEntry
+import com.er605.monitor.data.model.LineBackupRule
 import com.er605.monitor.data.model.LocaleResult
 import com.er605.monitor.data.model.LogEntry
 import com.er605.monitor.data.model.LogPage
 import com.er605.monitor.data.model.MacFilterEntry
 import com.er605.monitor.data.model.MacFilterMode
+import com.er605.monitor.data.model.MultiWanStatus
 import com.er605.monitor.data.model.OnlineDetectionEntry
 import com.er605.monitor.data.model.OpenVpnTunnelEntry
 import com.er605.monitor.data.model.SwitchPortState
@@ -600,8 +604,127 @@ class Er605ApiClient(
                 dns2 = iface.dns2,
                 macaddr = iface.macaddr,
                 onlineState = online?.state?.ifBlank { null },
+                interfaceName = iface.name.ifBlank { iface.label.ifBlank { "WAN$wanId" } },
+                onlineMode = online?.mode.orEmpty(),
+                onlineTarget = listOf(online?.dns.orEmpty(), online?.gateway.orEmpty())
+                    .firstOrNull { it.isNotBlank() && it != "0.0.0.0" }
+                    .orEmpty(),
             )
         }
+    }
+
+    suspend fun getMultiWanStatus(): MultiWanStatus {
+        val globalObj = runCatching { adminCall("balance", "balance_global").result as? JsonObject }.getOrNull()
+        val basicObj = runCatching { adminCall("balance", "balance_basic").result as? JsonObject }.getOrNull()
+        val backupRows = runCatching {
+            decodeTolerantRawObjects(adminCall("balance", "line_backup").result)
+        }.getOrDefault(emptyList())
+
+        val rules = backupRows.map { row ->
+            val masterLabels = extractStringList(row["t_master_label"])
+                .ifEmpty { extractStringList(row["master_iface"]) }
+            val slaveLabel = row["t_slave_label"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                .ifBlank { row["slave_iface"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty() }
+            LineBackupRule(
+                masterLabels = masterLabels,
+                slaveLabel = slaveLabel,
+                mode = row["mode"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+                submode = row["submode"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+                enabled = parseEr605Boolean(row["state"]),
+            )
+        }
+
+        return MultiWanStatus(
+            loadBalanceGlobal = parseEr605Boolean(globalObj?.get("global_state")),
+            applicationOptimized = parseEr605Boolean(basicObj?.get("special_state")),
+            bandwidthBased = parseEr605Boolean(basicObj?.get("balance_state")),
+            lineBackups = rules,
+        )
+    }
+
+    /**
+     * Starts a router-side Ping or Traceroute diagnostic via `/admin/diagnostic?form=diag`.
+     * Automatically falls back from `start` to `set` if the firmware expects `set`.
+     */
+    suspend fun startDiagnostic(
+        type: DiagnosticType,
+        target: String,
+        iface: String,
+        count: Int = 4,
+        pktSize: Int = 64,
+        maxTtl: Int = 20,
+    ): DiagnosticPollResult {
+        val cleanTarget = target.trim()
+        val cleanIface = iface.trim().ifBlank { "auto" }
+        val params = buildJsonObject {
+            put("type", type.apiCode)
+            put("ipaddr", cleanTarget)
+            if (type == DiagnosticType.PING) {
+                put("ipaddr_ping", cleanTarget)
+                put("iface_ping", cleanIface)
+                put("count", count.coerceIn(1, 20).toString())
+                put("pktsize", pktSize.coerceIn(32, 1400).toString())
+            } else {
+                put("ipaddr_trace", cleanTarget)
+                put("iface_trace", cleanIface)
+                put("ttl", maxTtl.coerceIn(1, 30).toString())
+            }
+        }
+
+        val env = try {
+            adminCall("diagnostic", "diag", method = "start", params = params)
+        } catch (e: Er605Exception.InvalidOperation) {
+            adminCall("diagnostic", "diag", method = "set", params = params)
+        }
+        return parseDiagnosticEnvelope(env)
+    }
+
+    suspend fun pollDiagnostic(
+        type: DiagnosticType,
+        target: String,
+        iface: String,
+    ): DiagnosticPollResult {
+        val cleanTarget = target.trim()
+        val cleanIface = iface.trim().ifBlank { "auto" }
+        val params = buildJsonObject {
+            put("type", type.apiCode)
+            put("ipaddr", cleanTarget)
+            if (type == DiagnosticType.PING) {
+                put("ipaddr_ping", cleanTarget)
+                put("iface_ping", cleanIface)
+            } else {
+                put("ipaddr_trace", cleanTarget)
+                put("iface_trace", cleanIface)
+            }
+        }
+        val env = try {
+            adminCall("diagnostic", "diag", method = "continue", params = params)
+        } catch (e: Er605Exception.InvalidOperation) {
+            adminCall("diagnostic", "diag", method = "get", params = params)
+        }
+        return parseDiagnosticEnvelope(env)
+    }
+
+    suspend fun stopDiagnostic() {
+        runCatching {
+            adminCall("diagnostic", "diag", method = "stop", params = buildJsonObject {})
+        }
+    }
+
+    private fun parseDiagnosticEnvelope(env: Er605Envelope): DiagnosticPollResult {
+        val obj = env.result as? JsonObject ?: return DiagnosticPollResult("", finished = false)
+        val output = obj["my_result"]?.jsonPrimitive?.contentOrNull
+            ?: obj["result"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+        val finished = parseEr605Boolean(obj["finish"])
+        return DiagnosticPollResult(output = output, finished = finished)
+    }
+
+    private fun extractStringList(el: JsonElement?): List<String> = when (el) {
+        is JsonArray -> el.mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()?.trim() }
+            .filter { it.isNotBlank() }
+        is JsonPrimitive -> el.contentOrNull?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
+        else -> emptyList()
     }
 
     suspend fun getSwitchState(): List<SwitchPortState> {

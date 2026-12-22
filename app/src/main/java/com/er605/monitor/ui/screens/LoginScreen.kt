@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Security
@@ -59,11 +60,13 @@ import com.er605.monitor.ui.TofuPrompt
 @Composable
 fun LoginScreen(
     state: AppUiState,
+    biometricAvailable: Boolean,
     onRouterUrlChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onRememberChange: (Boolean) -> Unit,
     onLogin: () -> Unit,
+    onBiometricLogin: () -> Unit,
     onEnterDemo: () -> Unit,
     onTrustCert: () -> Unit,
     onDismissTofu: () -> Unit,
@@ -227,6 +230,29 @@ fun LoginScreen(
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
                             Text("Увійти")
+                        }
+                    }
+
+                    if (state.biometricOnLogin &&
+                        biometricAvailable &&
+                        state.routerUrl.isNotBlank() &&
+                        state.username.isNotBlank() &&
+                        state.password.isNotEmpty()
+                    ) {
+                        OutlinedButton(
+                            onClick = onBiometricLogin,
+                            enabled = !state.isAuthenticating && !state.isLockedOut,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fingerprint,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            Text("Увійти за відбитком")
                         }
                     }
 

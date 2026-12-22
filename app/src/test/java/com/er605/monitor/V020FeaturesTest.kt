@@ -1,0 +1,95 @@
+package com.er605.monitor
+
+import com.er605.monitor.data.model.ArpEntry
+import com.er605.monitor.data.model.DhcpClient
+import com.er605.monitor.data.model.DhcpReservation
+import com.er605.monitor.data.monitor.FailoverDetector
+import com.er605.monitor.data.monitor.ProviderBaseline
+import com.er605.monitor.data.network.PublicIpInfo
+import com.er605.monitor.data.repository.buildDeviceIdentityMap
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class V020FeaturesTest {
+
+    @Test
+    fun failoverDetectorIgnoresFirstObservationAndSameProviderIpRenewal() {
+        val current = PublicIpInfo(
+            ip = "185.209.42.200",
+            isp = "Kyivstar PJSC",
+            asn = "AS15895",
+            countryCode = "UA",
+            city = "Lviv",
+        )
+        // First observation (no baseline) must not trigger alert
+        assertNull(FailoverDetector.detectProviderChange(null, current))
+
+        // DHCP IP change within same ASN must not trigger alert
+        val sameAsnBaseline = ProviderBaseline(
+            isp = "Kyivstar PJSC",
+            asn = "AS15895",
+            ip = "185.209.42.118",
+        )
+        assertNull(FailoverDetector.detectProviderChange(sameAsnBaseline, current))
+    }
+
+    @Test
+    fun failoverDetectorFiresWhenAsnOrIspChanges() {
+        val prev = ProviderBaseline(
+            isp = "Kyivstar PJSC",
+            asn = "AS15895",
+            ip = "185.209.42.118",
+        )
+        val starlink = PublicIpInfo(
+            ip = "98.97.144.61",
+            isp = "SpaceX Starlink",
+            asn = "AS14593",
+            countryCode = "PL",
+            city = "Warsaw",
+        )
+
+        val event = FailoverDetector.detectProviderChange(prev, starlink)
+        assertNotNull(event)
+        assertEquals("Kyivstar PJSC · AS15895", event?.previousProvider)
+        assertEquals("SpaceX Starlink · AS14593", event?.currentProvider)
+        assertEquals("98.97.144.61", event?.currentIp)
+        assertEquals("PL · Warsaw", event?.location)
+    }
+
+    @Test
+    fun deviceIdentityMapPrioritizesReservationNotesThenDhcpThenArp() {
+        val arp = listOf(
+            ArpEntry("192.168.68.10", "3C-22-FB-11-4A-90", "LAN", "1"),
+            ArpEntry("192.168.68.99", "B4-E6-2D-77-01-CC", "LAN", "1"),
+        )
+        val dhcp = listOf(
+            DhcpClient("Pixel-8a", "192.168.68.10", "3C-22-FB-11-4A-90", "01:20:00", "LAN"),
+            DhcpClient("--", "192.168.68.20", "D8-3A-DD-45-9C-01", "01:00:00", "LAN"),
+            DhcpClient("MacBook-Pro", "192.168.68.42", "F0-18-98-61-2B-7E", "00:45:00", "LAN"),
+        )
+        val reservations = listOf(
+            DhcpReservation("1", "192.168.68.10", "3C-22-FB-11-4A-90", "LAN", "My Pixel", enable = true),
+            DhcpReservation("2", "192.168.68.20", "D8-3A-DD-45-9C-01", "LAN", "Home NAS", enable = true),
+        )
+
+        val map = buildDeviceIdentityMap(dhcp, reservations, arp)
+
+        // Reservation note wins over DHCP hostname
+        assertEquals("My Pixel", map["192.168.68.10"]?.displayName)
+        assertEquals("Reservation", map["192.168.68.10"]?.source)
+
+        // Reservation note replaces "--" placeholder from DHCP
+        assertEquals("Home NAS", map["192.168.68.20"]?.displayName)
+        assertEquals("D8-3A-DD-45-9C-01", map["192.168.68.20"]?.mac)
+
+        // DHCP hostname used when no reservation exists
+        assertEquals("MacBook-Pro", map["192.168.68.42"]?.displayName)
+        assertEquals("DHCP", map["192.168.68.42"]?.source)
+
+        // ARP-only device keeps empty displayName and valid MAC
+        assertEquals("", map["192.168.68.99"]?.displayName)
+        assertEquals("B4-E6-2D-77-01-CC", map["192.168.68.99"]?.mac)
+    }
+}

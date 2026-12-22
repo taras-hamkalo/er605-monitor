@@ -7,10 +7,13 @@ import com.er605.monitor.data.api.Er605ApiClient
 import com.er605.monitor.data.api.Er605Exception
 import com.er605.monitor.data.model.ClientsSnapshot
 import com.er605.monitor.data.model.DashboardSnapshot
+import com.er605.monitor.data.model.DiagnosticType
 import com.er605.monitor.data.model.LogPage
 import com.er605.monitor.data.model.TrafficSnapshot
 import com.er605.monitor.data.model.VpnSnapshot
 import com.er605.monitor.data.model.WanSummary
+import com.er605.monitor.data.monitor.FailoverMonitorScheduler
+import com.er605.monitor.data.monitor.FailoverNotificationHelper
 import com.er605.monitor.data.network.PublicIpInfo
 import com.er605.monitor.data.network.PublicIpLookupService
 import com.er605.monitor.data.repository.DemoRouterRepository
@@ -66,8 +69,11 @@ data class AppUiState(
     val isRunningDiagnostics: Boolean = false,
     val diagnosticsOutput: String? = null,
 
-    // App version & self-upgrade dialog
+    // App settings, security & self-upgrade dialog
     val showAboutDialog: Boolean = false,
+    val biometricOnLogin: Boolean = false,
+    val biometricOnCriticalActions: Boolean = false,
+    val failoverAlertsEnabled: Boolean = false,
     val updateRepo: String = BuildConfig.GITHUB_REPO,
     val isCheckingUpdate: Boolean = false,
     val isDownloadingUpdate: Boolean = false,
@@ -76,6 +82,12 @@ data class AppUiState(
     val downloadedApkPath: String? = null,
     val updateStatusMessage: String? = null,
     val updateError: Boolean = false,
+
+    // Router Ping & Traceroute diagnostic dialog
+    val showDiagnosticDialog: Boolean = false,
+    val isRouterDiagRunning: Boolean = false,
+    val routerDiagOutput: String = "",
+    val routerDiagError: String? = null,
 
     // Shared UI feedback
     val isLoading: Boolean = false,
@@ -91,6 +103,7 @@ data class AppUiState(
     val isLoadingPublicIp: Boolean = false,
     val publicIpError: String? = null,
     val traffic: TrafficSnapshot? = null,
+    val wanSpeedHistory: List<Pair<Long, Long>> = emptyList(),
     val trafficAutoRefreshSec: Int = 0,
     val clients: ClientsSnapshot? = null,
     val vpn: VpnSnapshot? = null,
@@ -110,6 +123,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var repository: RouterRepository = LiveRouterRepository(apiClient)
     private var autoRefreshJob: Job? = null
     private var publicIpJob: Job? = null
+    private var routerDiagJob: Job? = null
     private var lastRefreshMs: Long = 0L
 
     private val _uiState = MutableStateFlow(AppUiState())
@@ -118,6 +132,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val saved = credStore.load()
         val savedRepo = appPrefs.getString("update_repo", BuildConfig.GITHUB_REPO) ?: BuildConfig.GITHUB_REPO
+        val bioLogin = appPrefs.getBoolean("biometric_on_login", false)
+        val bioCritical = appPrefs.getBoolean("biometric_on_critical", false)
+        val failoverEnabled = appPrefs.getBoolean("failover_alerts_enabled", false)
+        if (failoverEnabled) {
+            FailoverMonitorScheduler.schedule(application)
+        }
         _uiState.update {
             it.copy(
                 routerUrl = saved.routerUrl,
@@ -125,11 +145,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 password = saved.password,
                 rememberCredentials = saved.rememberCredentials,
                 updateRepo = savedRepo,
+                biometricOnLogin = bioLogin,
+                biometricOnCriticalActions = bioCritical,
+                failoverAlertsEnabled = failoverEnabled,
             )
         }
     }
 
-    // ---- Login form setters ----
+    // ---- Login form setters & settings ----
 
     fun onRouterUrlChange(value: String) = _uiState.update { it.copy(routerUrl = value, loginError = null) }
     fun onUsernameChange(value: String) = _uiState.update { it.copy(username = value, loginError = null) }
@@ -137,8 +160,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onRememberChange(value: Boolean) = _uiState.update { it.copy(rememberCredentials = value) }
     fun dismissTofuPrompt() = _uiState.update { it.copy(tofuPrompt = null) }
     fun consumeSnackbar() = _uiState.update { it.copy(snackbarMessage = null) }
+    fun showSnackbar(message: String) = _uiState.update { it.copy(snackbarMessage = message) }
     fun dismissErrorBanner() = _uiState.update { it.copy(errorBanner = null) }
     fun dismissDiagnostics() = _uiState.update { it.copy(diagnosticsOutput = null) }
+
+    fun setBiometricOnLogin(enabled: Boolean) {
+        appPrefs.edit().putBoolean("biometric_on_login", enabled).apply()
+        _uiState.update { it.copy(biometricOnLogin = enabled) }
+    }
+
+    fun setBiometricOnCriticalActions(enabled: Boolean) {
+        appPrefs.edit().putBoolean("biometric_on_critical", enabled).apply()
+        _uiState.update { it.copy(biometricOnCriticalActions = enabled) }
+    }
+
+    fun setFailoverAlertsEnabled(enabled: Boolean) {
+        appPrefs.edit().putBoolean("failover_alerts_enabled", enabled).apply()
+        val ctx = getApplication<Application>()
+        if (enabled) {
+            FailoverMonitorScheduler.schedule(ctx)
+            _uiState.value.activePublicIp?.let { current ->
+                if (!_uiState.value.isDemoMode) {
+                    FailoverMonitorScheduler.recordObservedWifiProvider(ctx, current, allowNotify = false)
+                }
+            }
+        } else {
+            FailoverMonitorScheduler.cancel(ctx)
+        }
+        _uiState.update { it.copy(failoverAlertsEnabled = enabled) }
+    }
+
+    fun sendTestFailoverNotification() {
+        val sent = FailoverNotificationHelper.showTestNotification(getApplication())
+        showSnackbar(
+            if (sent) "Тестове сповіщення надіслано"
+            else "Увімкніть дозвіл на сповіщення для ER605 Monitor в налаштуваннях Android"
+        )
+    }
+
+    // ---- Router Ping & Traceroute diagnostic ----
+
+    fun openDiagnosticDialog() {
+        _uiState.update {
+            it.copy(
+                showDiagnosticDialog = true,
+                routerDiagError = null,
+            )
+        }
+    }
+
+    fun closeDiagnosticDialog() {
+        stopRouterDiagnostic()
+        _uiState.update { it.copy(showDiagnosticDialog = false) }
+    }
+
+    fun runRouterDiagnostic(type: DiagnosticType, target: String, iface: String) {
+        if (target.isBlank() || _uiState.value.isRouterDiagRunning) return
+        routerDiagJob?.cancel()
+        routerDiagJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isRouterDiagRunning = true,
+                    routerDiagOutput = "",
+                    routerDiagError = null,
+                )
+            }
+            try {
+                val initial = repository.startDiagnostic(type = type, target = target, iface = iface)
+                _uiState.update { it.copy(routerDiagOutput = initial.output) }
+                if (!initial.finished) {
+                    var attempts = 0
+                    while (isActive && attempts < 24) {
+                        delay(850L)
+                        attempts++
+                        val polled = repository.pollDiagnostic(type = type, target = target, iface = iface)
+                        if (polled.output.isNotBlank()) {
+                            _uiState.update { it.copy(routerDiagOutput = polled.output) }
+                        }
+                        if (polled.finished) break
+                    }
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        isRouterDiagRunning = false,
+                        routerDiagOutput = state.routerDiagOutput.ifBlank { "Діагностику завершено без виводу." },
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRouterDiagRunning = false,
+                        routerDiagError = e.message ?: "Помилка запуску діагностики",
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopRouterDiagnostic() {
+        routerDiagJob?.cancel()
+        routerDiagJob = null
+        if (_uiState.value.isRouterDiagRunning) {
+            _uiState.update { it.copy(isRouterDiagRunning = false) }
+            viewModelScope.launch {
+                runCatching { repository.stopDiagnostic() }
+            }
+        }
+    }
 
     fun runDiagnostics() {
         val url = _uiState.value.routerUrl
@@ -587,6 +715,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            if (exitInfo != null) {
+                FailoverMonitorScheduler.recordObservedWifiProvider(
+                    context = getApplication(),
+                    current = exitInfo,
+                    allowNotify = _uiState.value.failoverAlertsEnabled,
+                )
+            }
+
             _uiState.update {
                 it.copy(
                     isLoadingPublicIp = false,
@@ -600,7 +736,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadTraffic(silent: Boolean = false) = runRead(silent = silent) {
         val data = repository.fetchTraffic()
-        _uiState.update { it.copy(traffic = data) }
+        val wanIfaces = data.interfaces.filter {
+            it.zone.equals("WAN", ignoreCase = true) || it.interfaceName.startsWith("WAN", ignoreCase = true)
+        }
+        val sampleSource = wanIfaces.ifEmpty { data.interfaces }
+        val totalRx = sampleSource.sumOf { it.rxBps }
+        val totalTx = sampleSource.sumOf { it.txBps }
+        _uiState.update { state ->
+            val nextHistory = (state.wanSpeedHistory + (totalRx to totalTx)).takeLast(20)
+            state.copy(traffic = data, wanSpeedHistory = nextHistory)
+        }
     }
 
     private fun loadClients(silent: Boolean = false) = runRead(silent = silent) {
@@ -833,6 +978,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         stopAutoRefresh()
         publicIpJob?.cancel()
+        routerDiagJob?.cancel()
         super.onCleared()
     }
 }

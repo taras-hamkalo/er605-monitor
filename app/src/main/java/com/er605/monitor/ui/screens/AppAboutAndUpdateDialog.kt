@@ -13,19 +13,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +46,11 @@ import com.er605.monitor.ui.theme.StatusGreen
 @Composable
 fun AppAboutAndUpdateDialog(
     state: AppUiState,
+    biometricAvailable: Boolean,
+    onBiometricLoginChange: (Boolean) -> Unit,
+    onBiometricCriticalChange: (Boolean) -> Unit,
+    onFailoverAlertsChange: (Boolean) -> Unit,
+    onTestFailoverNotification: () -> Unit,
     onUpdateRepoChange: (String) -> Unit,
     onCheckUpdate: () -> Unit,
     onDownloadAndInstall: () -> Unit,
@@ -52,12 +61,12 @@ fun AppAboutAndUpdateDialog(
         onDismissRequest = { if (!state.isDownloadingUpdate) onDismiss() },
         icon = {
             Icon(
-                imageVector = Icons.Default.SystemUpdate,
+                imageVector = Icons.Default.Settings,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
             )
         },
-        title = { Text("Версія та оновлення") },
+        title = { Text("Налаштування та версія") },
         text = {
             Column(
                 modifier = Modifier
@@ -65,6 +74,100 @@ fun AppAboutAndUpdateDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Section 1: Biometrics (Pixel fingerprint / device lock)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fingerprint,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Біометрія (відбиток пальця)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+
+                        if (!biometricAvailable) {
+                            Text(
+                                text = "Біометрія або блокування екрана не налаштовані на цьому пристрої.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            SettingSwitchRow(
+                                title = "Вхід за відбитком",
+                                subtitle = "Швидкий вхід зі збереженими даними",
+                                checked = state.biometricOnLogin,
+                                onCheckedChange = onBiometricLoginChange,
+                            )
+                            SettingSwitchRow(
+                                title = "Критичні дії",
+                                subtitle = "Reboot роутера та відключення WAN",
+                                checked = state.biometricOnCriticalActions,
+                                onCheckedChange = onBiometricCriticalChange,
+                            )
+                        }
+                    }
+                }
+
+                // Section 2: Background WAN Failover Notifications
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Сповіщення про Failover",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        SettingSwitchRow(
+                            title = "Зміна провайдера на Wi-Fi",
+                            subtitle = "Фонова перевірка кожні 15 хв (лише Wi-Fi)",
+                            checked = state.failoverAlertsEnabled,
+                            onCheckedChange = onFailoverAlertsChange,
+                        )
+                        if (state.failoverAlertsEnabled) {
+                            OutlinedButton(
+                                onClick = onTestFailoverNotification,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Надіслати тестове сповіщення")
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Section 3: App Version & Updates
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -216,4 +319,35 @@ fun AppAboutAndUpdateDialog(
             }
         },
     )
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+    }
 }
