@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.ER605Monitor" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

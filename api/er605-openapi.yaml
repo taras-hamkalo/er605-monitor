@@ -1,0 +1,808 @@
+openapi: 3.1.0
+info:
+  title: TP-Link ER605 Standalone Web UI Internal API
+  version: "2.3.1-v1"
+  description: |
+    Internal undocumented HTTP CGI API of TP-Link ER605 v2.20 (firmware 2.3.1 Build 20251015 Rel.78291).
+    Read endpoints are observed against a live device; write endpoints are design-only (extracted from web UI JS)
+    and must be verified on target firmware before relying on them in automation.
+
+    ## Transport Rules
+    - Every request uses `POST` with `Content-Type: application/x-www-form-urlencoded`.
+    - Authenticated calls require BOTH `;stok=<32-char-token>` in the URL path AND the session `Cookie`.
+    - Body is `data=<url-encoded JSON>` (except `/cgi-bin/luci/;stok=/locale?form=lang` which accepts `operation=read`).
+    - Responses often carry `Content-Type: text/html` or `text/plain` while containing JSON.
+    - HTTP 200 does not guarantee success; always check `error_code == "0"`.
+    - Empty arrays are frequently encoded as `{}` instead of `[]`.
+    - Booleans appear as `"on"/"off"`, `"0"/"1"`, `"enable"/"disable"`, `"yes"/"no"`, or `true/false`.
+
+servers:
+  - url: https://{routerHost}
+    description: Local ER605 HTTPS management interface (self-signed certificate; use TOFU pinning)
+    variables:
+      routerHost:
+        default: "192.168.0.1"
+
+tags:
+  - name: Auth
+    description: Locale/uptime probe, RSA public key fetch, login, and logout
+  - name: Dashboard
+    description: CPU/RAM usage, uptime, firmware metadata, interface & port state
+  - name: WAN
+    description: Multi-WAN status, mode, online detection, and connect/disconnect actions
+  - name: Traffic
+    description: Interface and per-IP bandwidth statistics and clear actions
+  - name: Clients
+    description: Active DHCP leases, ARP table, DHCP static reservations, and MAC filtering
+  - name: VPN
+    description: WireGuard interfaces/peers, IPsec SA, and OpenVPN tunnels
+  - name: Logs
+    description: Paginated system logs
+  - name: System
+    description: Administrative and destructive system actions (reboot)
+
+components:
+  parameters:
+    Stok:
+      name: stok
+      in: path
+      required: true
+      description: 32-character session token returned by login. Redact from logs.
+      schema:
+        type: string
+        minLength: 32
+        maxLength: 32
+  schemas:
+    EnvelopeBase:
+      type: object
+      required: [error_code]
+      properties:
+        id:
+          type: integer
+        error_code:
+          type: string
+          description: |
+            String status code:
+            - "0": Success
+            - "404": Generic operation failure
+            - "700": Login failed (includes failureCount, attemptsAllowed)
+            - "701" / "702": Invalid username / password
+            - "703" / "704": Session expired / invalid stok or cookie
+            - "705": No change (treat as non-fatal)
+            - "709": Login attempt limit exceeded (NEVER auto-retry)
+            - "710": User session conflict (logined_user, logined_ip, logined_mac)
+            - "711": Kicked out because another user logged in
+            - "1001" / "1002" / "1003": Entry exists / not found / add failed
+            - "1014": Invalid operation / malformed body or unsupported endpoint
+        others:
+          type: object
+          additionalProperties: true
+
+    FormDataBody:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: string
+          description: JSON-serialized payload, e.g. `{"method":"get","params":{}}`
+
+    SysUsageResult:
+      type: object
+      properties:
+        cpu_usage:
+          type: object
+          additionalProperties:
+            type: number
+        mem_usage:
+          type: object
+          properties:
+            mem:
+              type: number
+        cpu_log:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: number
+
+    FirmwareUpgradeResult:
+      type: object
+      properties:
+        model:
+          type: string
+        hardware_version:
+          type: string
+        firmware_version:
+          type: string
+        sn:
+          type: string
+        totalTime:
+          type: integer
+        rebootTime:
+          type: integer
+
+    TimeSettingsResult:
+      type: object
+      properties:
+        type:
+          type: string
+        date:
+          type: string
+        time:
+          type: string
+        day:
+          type: string
+        timezone:
+          type: string
+        run:
+          type: integer
+          description: Router uptime in seconds
+        ntp_svr1:
+          type: string
+        ntp_svr2:
+          type: string
+
+    InterfaceStatus2Item:
+      type: object
+      properties:
+        t_name:
+          type: string
+        t_label:
+          type: string
+        t_type:
+          type: string
+        t_proto:
+          type: string
+        t_linktype:
+          type: string
+        t_isup:
+          type: boolean
+        ipaddr:
+          type: string
+        netmask:
+          type: string
+        gateway:
+          type: string
+        dns1:
+          type: string
+        dns2:
+          type: string
+        macaddr:
+          type: string
+        second_conn:
+          type: boolean
+
+    SwitchPortState:
+      type: object
+      properties:
+        port:
+          type: string
+        state:
+          type: string
+        speed:
+          type: string
+        duplex:
+          type: string
+        flowcontrol:
+          type: string
+        phy_type:
+          type: string
+
+    IfStatItem:
+      type: object
+      properties:
+        interface:
+          type: string
+        zone:
+          type: string
+        rx_bps:
+          type: integer
+        tx_bps:
+          type: integer
+        rx_pps:
+          type: integer
+        tx_pps:
+          type: integer
+        rx_bytes:
+          type: integer
+        tx_bytes:
+          type: integer
+        rx_pkts:
+          type: integer
+        tx_pkts:
+          type: integer
+
+    IpStatItem:
+      type: object
+      properties:
+        addr:
+          type: string
+        rx_bps:
+          type: integer
+        tx_bps:
+          type: integer
+        rx_pps:
+          type: integer
+        tx_pps:
+          type: integer
+        rx_bytes:
+          type: integer
+        tx_bytes:
+          type: integer
+        rx_pkts:
+          type: integer
+        tx_pkts:
+          type: integer
+
+    DhcpClientItem:
+      type: object
+      properties:
+        name:
+          type: string
+        ipaddr:
+          type: string
+        macaddr:
+          type: string
+        leasetime:
+          type: string
+        interface:
+          type: string
+
+    ArpEntryItem:
+      type: object
+      properties:
+        ipaddr:
+          type: string
+        mac:
+          type: string
+        interface:
+          type: string
+        status:
+          type: string
+
+    DhcpReservationItem:
+      type: object
+      properties:
+        id:
+          type: string
+        ip:
+          type: string
+        mac:
+          type: string
+        interface:
+          type: string
+        note:
+          type: string
+        enable:
+          type: string
+        ip_bind:
+          type: string
+        bind:
+          type: string
+        dhcp_option_bind:
+          type: string
+
+    MacFilterModeResult:
+      type: object
+      properties:
+        enable:
+          type: string
+        filter_mode:
+          type: string
+        interfaces:
+          type: array
+          items:
+            type: string
+        host_mac:
+          type: string
+
+    MacFilterEntryItem:
+      type: object
+      properties:
+        name:
+          type: string
+        mac:
+          type: string
+
+    WireGuardInterfaceItem:
+      type: object
+      description: "WARNING: Contains plaintext private_key. Never log, persist, or send to crash reporting."
+      properties:
+        .name:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+        mtu:
+          type: string
+        listen_port:
+          type: string
+        local_ipaddr:
+          type: string
+        public_key:
+          type: string
+        private_key:
+          type: string
+          writeOnly: true
+        rx:
+          type: string
+        tx:
+          type: string
+        rx_packet:
+          type: string
+        tx_packet:
+          type: string
+
+    WireGuardPeerItem:
+      type: object
+      properties:
+        .name:
+          type: string
+        id:
+          type: string
+        interface:
+          type: string
+        status:
+          type: string
+        public_key:
+          type: string
+        endpoint:
+          type: string
+        endpoint_port:
+          type: string
+        allowed_address:
+          type: string
+        alive_time:
+          type: string
+        rx:
+          type: integer
+        tx:
+          type: integer
+        rx_packet:
+          type: integer
+        tx_packet:
+          type: integer
+
+    LogEntryItem:
+      type: object
+      properties:
+        key:
+          type: integer
+        time:
+          type: string
+        type:
+          type: string
+        level:
+          type: string
+        content:
+          type: string
+
+paths:
+  /cgi-bin/luci/;stok=/locale?form=lang:
+    post:
+      tags: [Auth]
+      summary: Step 1 - Fetch router uptime & model (observed)
+      description: Uses legacy form parameter `operation=read` instead of `data={...}`.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [operation]
+              properties:
+                operation:
+                  type: string
+                  enum: [read]
+      responses:
+        "200":
+          description: Returns `result.uptime` (required for RSA login payload) and `result.model`.
+
+  /cgi-bin/luci/;stok=/login?form=login:
+    post:
+      tags: [Auth]
+      summary: Step 2 & 3 - Fetch RSA key [n, e] or authenticate (observed/JS)
+      description: |
+        - `{"method":"get"}` returns `result.password = [modulusHex, exponentHex]`.
+        - `{"method":"login","params":{"username":"admin","password":"<256-hex>"}}` returns `result.stok` and sets session Cookie.
+        - Password encryption: right zero-pad `password + "_" + uptime` to RSA key byte length (no PKCS#1), compute `m^e mod n`, hex-encode left-padded to 256 chars.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: RSA public key or login token `result.stok` + Set-Cookie.
+
+  /cgi-bin/luci/;stok={stok}/admin/system?form=logout:
+    post:
+      tags: [Auth]
+      summary: Logout active session (design-only)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Session terminated.
+
+  /cgi-bin/luci/;stok={stok}/admin/sys_status?form=all_usage:
+    post:
+      tags: [Dashboard]
+      summary: Get CPU per-core usage, history log, and RAM usage (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: CPU & memory metrics.
+
+  /cgi-bin/luci/;stok={stok}/admin/firmware?form=upgrade:
+    post:
+      tags: [Dashboard]
+      summary: Get router model, hardware/firmware version, serial number, reboot timers (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Firmware & hardware metadata.
+
+  /cgi-bin/luci/;stok={stok}/admin/time?form=settings:
+    post:
+      tags: [Dashboard]
+      summary: Get router clock, timezone, NTP, and uptime in seconds (`result.run`) (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Time & uptime info.
+
+  /cgi-bin/luci/;stok={stok}/admin/interface?form=status2:
+    post:
+      tags: [Dashboard, WAN]
+      summary: Get all normal & VPN interfaces IP/gateway/DNS/link status (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Interface status list.
+
+  /cgi-bin/luci/;stok={stok}/admin/switch?form=state:
+    post:
+      tags: [Dashboard]
+      summary: Get physical switch ports 1..5 link state, speed, duplex (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Port status list.
+
+  /cgi-bin/luci/;stok={stok}/admin/interface_wan?form=wanmode:
+    post:
+      tags: [WAN]
+      summary: Get configured WAN count, WAN IDs, and port rate map (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Multi-WAN configuration summary.
+
+  /cgi-bin/luci/;stok={stok}/admin/interface_wan?form=status:
+    post:
+      tags: [WAN]
+      summary: Get specific WAN status (requires params.wan_id; omitting returns HTTP 500 Lua error) (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: WAN IP, mask, gateway, DNS, link state.
+
+  /cgi-bin/luci/;stok={stok}/admin/online?form=online:
+    post:
+      tags: [WAN]
+      summary: Get WAN online detection status (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Online detection states per WAN.
+
+  /cgi-bin/luci/;stok={stok}/admin/interface_wan?form=connect:
+    post:
+      tags: [WAN]
+      summary: Connect WAN interface (design-only; requires params.wan_id)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Connect command acknowledged.
+
+  /cgi-bin/luci/;stok={stok}/admin/interface_wan?form=disconnect:
+    post:
+      tags: [WAN]
+      summary: Disconnect WAN interface (design-only; requires params.wan_id)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Disconnect command acknowledged.
+
+  /cgi-bin/luci/;stok={stok}/admin/ifstat?form=list:
+    post:
+      tags: [Traffic]
+      summary: Read (`method=get`) or clear (`method=clear`, design-only) interface traffic statistics
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Per-interface RX/TX bps, pps, bytes, packets.
+
+  /cgi-bin/luci/;stok={stok}/admin/ipstats?form=list:
+    post:
+      tags: [Traffic]
+      summary: Read (`method=get`) or clear (`method=clear`, design-only) per-IP traffic statistics
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Per-IP traffic list (or `{}` when empty).
+
+  /cgi-bin/luci/;stok={stok}/admin/dhcps?form=client:
+    post:
+      tags: [Clients]
+      summary: List active DHCP clients (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Active DHCP client leases.
+
+  /cgi-bin/luci/;stok={stok}/admin/arplist?form=getlist:
+    post:
+      tags: [Clients]
+      summary: List ARP table entries (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: ARP entries.
+
+  /cgi-bin/luci/;stok={stok}/admin/dhcps?form=reservation:
+    post:
+      tags: [Clients]
+      summary: Read (`get`, observed) or manage (`add`/`set`/`delete`, design-only) DHCP IP-MAC reservations
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: DHCP reservation list or mutation result.
+
+  /cgi-bin/luci/;stok={stok}/admin/mac_filter?form=mode:
+    post:
+      tags: [Clients]
+      summary: Read (`get`, observed) or update (`set`, design-only) global MAC filter settings
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: MAC filter mode configuration.
+
+  /cgi-bin/luci/;stok={stok}/admin/mac_filter?form=black_list:
+    post:
+      tags: [Clients]
+      summary: Read (`get`, observed) or manage (`add`/`delete`, design-only) blocked MAC addresses
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Blocked MAC list or mutation result.
+
+  /cgi-bin/luci/;stok={stok}/admin/wireguard?form=wireguard:
+    post:
+      tags: [VPN]
+      summary: Read (`get`, observed - contains private_key!) or toggle (`set`, design-only) WireGuard interfaces
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: WireGuard interfaces list.
+
+  /cgi-bin/luci/;stok={stok}/admin/wireguard?form=peers:
+    post:
+      tags: [VPN]
+      summary: Read (`get`, observed) or toggle (`set`, design-only) WireGuard peers
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: WireGuard peers list.
+
+  /cgi-bin/luci/;stok={stok}/admin/ipsec?form=ipsec_sa:
+    post:
+      tags: [VPN]
+      summary: List active IPsec Security Associations (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Active IPsec SA entries (or `{}`).
+
+  /cgi-bin/luci/;stok={stok}/admin/openvpn?form=openvpn_tunnel:
+    post:
+      tags: [VPN]
+      summary: List active OpenVPN tunnels (observed)
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Active OpenVPN tunnels (or `{}`).
+
+  /cgi-bin/luci/;stok={stok}/admin/logger?form=loglist:
+    post:
+      tags: [Logs]
+      summary: Fetch paginated system logs (observed)
+      description: Pass `{"method":"get","params":{"page_num":1,"page_size":50}}`.
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Log entries + `others.total_log`.
+
+  /cgi-bin/luci/;stok={stok}/admin/firmware?form=config:
+    post:
+      tags: [System]
+      summary: DESTRUCTIVE - Reboot router (`method=reboot`, design-only)
+      description: |
+        WARNING: This endpoint also accepts `factory` (factory reset) on the router.
+        Never parameterize `method` arbitrarily; expose ONLY explicit `reboot` behind double confirmation.
+      parameters:
+        - $ref: "#/components/parameters/Stok"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/FormDataBody"
+      responses:
+        "200":
+          description: Reboot initiated.

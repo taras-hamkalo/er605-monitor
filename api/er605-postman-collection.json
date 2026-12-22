@@ -1,0 +1,466 @@
+{
+  "info": {
+    "_postman_id": "a7e6e0d0-6050-4b78-9c3d-er605monitor01",
+    "name": "TP-Link ER605 Standalone API (v2.3.1)",
+    "description": "Collection for TP-Link ER605 v2.20 (fw 2.3.1).\n\n1. Set `router_url`, `username`, and `password` in Collection Variables (disable SSL cert verification in Postman for self-signed cert).\n2. Run Auth -> 1. Get Uptime, 2. Get RSA Key, 3. Login (automatically computes zero-padded RSA password and stores `stok` + Cookie).\n3. Run any Read endpoint. Write endpoints are marked [DESIGN-ONLY] and should be tested carefully.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "router_url", "value": "https://192.168.0.1" },
+    { "key": "username", "value": "admin" },
+    { "key": "password", "value": "" },
+    { "key": "uptime", "value": "" },
+    { "key": "rsa_n", "value": "" },
+    { "key": "rsa_e", "value": "" },
+    { "key": "encrypted_password", "value": "" },
+    { "key": "stok", "value": "" },
+    { "key": "wan_id", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "01. Auth",
+      "item": [
+        {
+          "name": "1. Get Uptime & Model (locale)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = JSON.parse(pm.response.text());",
+                  "pm.test('error_code is 0', () => pm.expect(String(body.error_code)).to.eql('0'));",
+                  "if (body.result && body.result.uptime !== undefined) {",
+                  "  pm.collectionVariables.set('uptime', String(body.result.uptime));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "operation", "value": "read", "type": "text" }
+              ]
+            },
+            "url": "{{router_url}}/cgi-bin/luci/;stok=/locale?form=lang"
+          }
+        },
+        {
+          "name": "2. Get RSA Public Key [n, e]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = JSON.parse(pm.response.text());",
+                  "pm.test('error_code is 0', () => pm.expect(String(body.error_code)).to.eql('0'));",
+                  "if (body.result && Array.isArray(body.result.password)) {",
+                  "  pm.collectionVariables.set('rsa_n', body.result.password[0]);",
+                  "  pm.collectionVariables.set('rsa_e', body.result.password[1]);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "data", "value": "{\"method\":\"get\"}", "type": "text" }
+              ]
+            },
+            "url": "{{router_url}}/cgi-bin/luci/;stok=/login?form=login"
+          }
+        },
+        {
+          "name": "3. Login (computes ER605 zero-padded RSA)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function modPow(base, exp, mod) {",
+                  "  let result = 1n;",
+                  "  base = base % mod;",
+                  "  while (exp > 0n) {",
+                  "    if (exp % 2n === 1n) result = (result * base) % mod;",
+                  "    exp = exp / 2n;",
+                  "    base = (base * base) % mod;",
+                  "  }",
+                  "  return result;",
+                  "}",
+                  "const pwd = pm.collectionVariables.get('password');",
+                  "const uptime = pm.collectionVariables.get('uptime');",
+                  "const nHex = pm.collectionVariables.get('rsa_n');",
+                  "const eHex = pm.collectionVariables.get('rsa_e');",
+                  "if (pwd && uptime && nHex && eHex) {",
+                  "  const plain = pwd + '_' + uptime;",
+                  "  const keyBytes = Math.ceil(nHex.length / 2);",
+                  "  let hexPlain = '';",
+                  "  for (let i = 0; i < plain.length; i++) {",
+                  "    hexPlain += plain.charCodeAt(i).toString(16).padStart(2, '0');",
+                  "  }",
+                  "  hexPlain = hexPlain.padEnd(keyBytes * 2, '0');",
+                  "  const m = BigInt('0x' + hexPlain);",
+                  "  const n = BigInt('0x' + nHex);",
+                  "  const e = BigInt('0x' + eHex);",
+                  "  const c = modPow(m, e, n);",
+                  "  const hexLen = Math.max(256, nHex.length);",
+                  "  pm.collectionVariables.set('encrypted_password', c.toString(16).padStart(hexLen, '0'));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = JSON.parse(pm.response.text());",
+                  "pm.test('Login succeeded (error_code 0)', () => pm.expect(String(body.error_code)).to.eql('0'));",
+                  "if (body.result && body.result.stok) {",
+                  "  pm.collectionVariables.set('stok', body.result.stok);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "data",
+                  "value": "{\"method\":\"login\",\"params\":{\"username\":\"{{username}}\",\"password\":\"{{encrypted_password}}\"}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{router_url}}/cgi-bin/luci/;stok=/login?form=login"
+          }
+        },
+        {
+          "name": "4. Logout [DESIGN-ONLY]",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "data", "value": "{\"method\":\"set\",\"params\":{}}", "type": "text" }
+              ]
+            },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/system?form=logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. Dashboard & System (Read)",
+      "item": [
+        {
+          "name": "CPU & RAM Usage",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/sys_status?form=all_usage"
+          }
+        },
+        {
+          "name": "Firmware & Hardware Info",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/firmware?form=upgrade"
+          }
+        },
+        {
+          "name": "Time & Uptime",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/time?form=settings"
+          }
+        },
+        {
+          "name": "Interfaces Status2",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/interface?form=status2"
+          }
+        },
+        {
+          "name": "Switch Ports State",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/switch?form=state"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. WAN (Read & Write)",
+      "item": [
+        {
+          "name": "WAN Mode & Ports",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/interface_wan?form=wanmode"
+          }
+        },
+        {
+          "name": "WAN Status (wan_id required)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{\"wan_id\":{{wan_id}}}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/interface_wan?form=status"
+          }
+        },
+        {
+          "name": "WAN Online Detection",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/online?form=online"
+          }
+        },
+        {
+          "name": "[DESIGN-ONLY] WAN Connect",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"set\",\"params\":{\"wan_id\":{{wan_id}}}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/interface_wan?form=connect"
+          }
+        },
+        {
+          "name": "[DESIGN-ONLY] WAN Disconnect",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"set\",\"params\":{\"wan_id\":{{wan_id}}}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/interface_wan?form=disconnect"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04. Traffic (Read & Clear)",
+      "item": [
+        {
+          "name": "Interface Traffic List",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/ifstat?form=list"
+          }
+        },
+        {
+          "name": "Per-IP Traffic List",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/ipstats?form=list"
+          }
+        },
+        {
+          "name": "[DESIGN-ONLY] Clear Interface Traffic",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"clear\"}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/ifstat?form=list"
+          }
+        },
+        {
+          "name": "[DESIGN-ONLY] Clear Per-IP Traffic",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"clear\"}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/ipstats?form=list"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05. Clients, Reservations & MAC Filter",
+      "item": [
+        {
+          "name": "Active DHCP Clients",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/dhcps?form=client"
+          }
+        },
+        {
+          "name": "ARP Table",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/arplist?form=getlist"
+          }
+        },
+        {
+          "name": "DHCP Reservations (Read)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/dhcps?form=reservation"
+          }
+        },
+        {
+          "name": "[DESIGN-ONLY] Add DHCP Reservation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "data",
+                  "value": "{\"method\":\"add\",\"params\":{\"index\":0,\"old\":\"add\",\"key\":\"add\",\"new\":{\"interface\":\"LAN\",\"mac\":\"AA-BB-CC-DD-EE-FF\",\"ip\":\"192.168.0.50\",\"ip_bind\":\"on\",\"dhcp_option_bind\":\"off\",\"note\":\"Pixel 8a\",\"enable\":\"on\"}}}"
+                }
+              ]
+            },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/dhcps?form=reservation"
+          }
+        },
+        {
+          "name": "MAC Filter Mode (Read)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/mac_filter?form=mode"
+          }
+        },
+        {
+          "name": "MAC Filter Blacklist (Read)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/mac_filter?form=black_list"
+          }
+        },
+        {
+          "name": "[DESIGN-ONLY] Block MAC (Add to Blacklist)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "data",
+                  "value": "{\"method\":\"add\",\"params\":{\"index\":0,\"old\":\"add\",\"key\":\"add\",\"new\":{\"name\":\"Blocked Device\",\"mac\":\"AA-BB-CC-DD-EE-FF\"}}}"
+                }
+              ]
+            },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/mac_filter?form=black_list"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06. VPN (WireGuard, IPsec, OpenVPN)",
+      "item": [
+        {
+          "name": "WireGuard Interfaces (CONTAINS private_key!)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/wireguard?form=wireguard"
+          }
+        },
+        {
+          "name": "WireGuard Peers",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/wireguard?form=peers"
+          }
+        },
+        {
+          "name": "IPsec Active SAs",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/ipsec?form=ipsec_sa"
+          }
+        },
+        {
+          "name": "OpenVPN Active Tunnels",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/openvpn?form=openvpn_tunnel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07. Logs & System Actions",
+      "item": [
+        {
+          "name": "System Logs (Paginated)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"get\",\"params\":{\"page_num\":1,\"page_size\":50}}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/logger?form=loglist"
+          }
+        },
+        {
+          "name": "[DESIGN-ONLY / DESTRUCTIVE] Reboot Router",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "data", "value": "{\"method\":\"reboot\"}" }] },
+            "url": "{{router_url}}/cgi-bin/luci/;stok={{stok}}/admin/firmware?form=config"
+          }
+        }
+      ]
+    }
+  ]
+}
