@@ -38,13 +38,15 @@ class V020FeaturesTest {
 
     @Test
     fun tryExtractDiagnosticEnvelopeHandlesSeverelyMalformedDiagnosticJson() {
-        val broken = """{ "id":1, "result":{ "type":"1", "ipaddr":"yahoo.com", "iface":"WAN1", "my_result":"traceroute to yahoo.com (98.137.11.164), 20 hops max\n 1  "gw" 100.65.0.1 1.2 ms\n 2  * * *", "finish":"0" }, "error_code":"0" }"""
+        val broken = """{ "id":1, "result":{ "type":"1", "ipaddr":"yahoo.com", "iface":"WAN1", "my_result":"traceroute to yahoo.com (98.137.11.164), 20 hops max\u000a 1  "gw" 100.65.0.1 1.2 ms\u000a 2  * * *", "finish":"0" }, "error_code":"0" }"""
         val env = tryExtractDiagnosticEnvelope(broken)
         assertNotNull(env)
         assertEquals("0", env?.errorCode)
         val output = env?.result?.jsonObject?.get("my_result")?.jsonPrimitive?.contentOrNull.orEmpty()
         assertTrue(output.contains("traceroute to yahoo.com"))
         assertTrue(output.contains("100.65.0.1"))
+        assertTrue(output.contains("\n 1"))
+        assertTrue(!output.contains("\\u000a"))
         assertEquals("0", env?.result?.jsonObject?.get("finish")?.jsonPrimitive?.contentOrNull)
     }
 

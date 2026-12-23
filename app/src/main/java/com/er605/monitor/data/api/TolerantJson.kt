@@ -225,13 +225,19 @@ fun tryExtractDiagnosticEnvelope(raw: String): com.er605.monitor.data.model.Er60
         tail.substringBeforeLast('"')
     }
 
-    val cleanedOutput = rawOutput
+    val unicodeDecoded = Regex("""\\u([0-9a-fA-F]{4})""").replace(rawOutput) { m ->
+        m.groupValues[1].toInt(16).toChar().toString()
+    }
+    val cleanedOutput = unicodeDecoded
         .replace("\\r\\n", "\n")
         .replace("\\n", "\n")
         .replace("\\r", "")
         .replace("\\t", "\t")
         .replace("\\\"", "\"")
         .replace("\\\\", "\\")
+        .replace("\r\n", "\n")
+        .replace("\r", "")
+        .trimEnd('\n')
 
     val finishMatch = Regex(""""finish"\s*:\s*"?([a-zA-Z0-9]+)"?""").find(raw)
     val finishRaw = finishMatch?.groupValues?.getOrNull(1)?.lowercase()
