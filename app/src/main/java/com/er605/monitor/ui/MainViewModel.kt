@@ -8,6 +8,7 @@ import com.er605.monitor.data.api.Er605Exception
 import com.er605.monitor.data.model.ClientsSnapshot
 import com.er605.monitor.data.model.DashboardSnapshot
 import com.er605.monitor.data.model.DiagnosticType
+import com.er605.monitor.data.model.IfStatEntry
 import com.er605.monitor.data.model.LogPage
 import com.er605.monitor.data.model.TrafficSnapshot
 import com.er605.monitor.data.model.VpnSnapshot
@@ -102,8 +103,8 @@ data class AppUiState(
     val isLoadingPublicIp: Boolean = false,
     val publicIpError: String? = null,
     val traffic: TrafficSnapshot? = null,
-    val wanSpeedHistory: List<Pair<Long, Long>> = emptyList(),
-    val trafficAutoRefreshSec: Int = 0,
+    val interfaceSpeedHistory: Map<String, List<SpeedSample>> = emptyMap(),
+    val trafficAutoRefreshSec: Int = TrafficMetrics.DEFAULT_AUTO_REFRESH_SEC,
     val clients: ClientsSnapshot? = null,
     val vpn: VpnSnapshot? = null,
     val logs: LogPage? = null,
@@ -124,6 +125,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var publicIpJob: Job? = null
     private var routerDiagJob: Job? = null
     private var lastRefreshMs: Long = 0L
+    private var previousIfStatsByKey: Map<String, IfStatEntry> = emptyMap()
+    private var previousTrafficSampleMs: Long = 0L
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -534,6 +537,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         stopAutoRefresh()
         publicIpJob?.cancel()
         publicIpJob = null
+        previousIfStatsByKey = emptyMap()
+        previousTrafficSampleMs = 0L
         viewModelScope.launch {
             runCatching { repository.logout() }
             _uiState.update {
@@ -545,12 +550,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isLoadingPublicIp = false,
                     publicIpError = null,
                     traffic = null,
-                    wanSpeedHistory = emptyList(),
+                    interfaceSpeedHistory = emptyMap(),
                     clients = null,
                     vpn = null,
                     logs = null,
                     errorBanner = null,
-                    trafficAutoRefreshSec = 0,
+                    trafficAutoRefreshSec = TrafficMetrics.DEFAULT_AUTO_REFRESH_SEC,
                 )
             }
         }
@@ -584,12 +589,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Pauses background Traffic polling when the app moves out of foreground to save battery & router CPU.
+     */
+    fun onAppPaused() {
+        stopAutoRefresh()
+    }
+
+    /**
      * Silently refreshes the active tab when returning from another app if >= 3s passed,
-     * so async state transitions (like WAN connect/disconnect) are always up to date.
+     * and resumes live Traffic polling if the Traffic tab is active.
      */
     fun onAppResumed() {
         val state = _uiState.value
-        if (!state.isLoggedIn || state.isLoading || state.isActionRunning) return
+        if (!state.isLoggedIn) return
+        if (state.selectedTab == MainTab.TRAFFIC && state.trafficAutoRefreshSec > 0) {
+            startTrafficAutoRefresh(state.trafficAutoRefreshSec)
+        }
+        if (state.isLoading || state.isActionRunning) return
         if (System.currentTimeMillis() - lastRefreshMs >= 3_000L) {
             refreshCurrentTab(silent = true)
         }
@@ -696,15 +712,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadTraffic(silent: Boolean = false) = runRead(silent = silent) {
         val data = repository.fetchTraffic()
-        val wanIfaces = data.interfaces.filter {
-            it.zone.equals("WAN", ignoreCase = true) || it.interfaceName.startsWith("WAN", ignoreCase = true)
-        }
-        val sampleSource = wanIfaces.ifEmpty { data.interfaces }
-        val totalRx = sampleSource.sumOf { it.rxBps }
-        val totalTx = sampleSource.sumOf { it.txBps }
+        val nowMs = System.currentTimeMillis()
+        val deltaMs = if (previousTrafficSampleMs > 0L) nowMs - previousTrafficSampleMs else 0L
+        val effectiveInterfaces = TrafficMetrics.enrichWithDeltaFallback(
+            current = data.interfaces,
+            previousByKey = previousIfStatsByKey,
+            deltaMs = deltaMs,
+        )
+        previousIfStatsByKey = data.interfaces.associateBy(TrafficMetrics::interfaceKey)
+        previousTrafficSampleMs = nowMs
+
+        val effectiveSnapshot = data.copy(interfaces = effectiveInterfaces)
         _uiState.update { state ->
-            val nextHistory = (state.wanSpeedHistory + (totalRx to totalTx)).takeLast(20)
-            state.copy(traffic = data, wanSpeedHistory = nextHistory)
+            val nextHistory = TrafficMetrics.appendSpeedHistory(
+                existing = state.interfaceSpeedHistory,
+                interfaces = effectiveInterfaces,
+            )
+            state.copy(
+                traffic = effectiveSnapshot,
+                interfaceSpeedHistory = nextHistory,
+            )
         }
     }
 
@@ -862,8 +889,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearInterfaceStats() = runWrite("Статистику інтерфейсів очищено") {
         repository.clearInterfaceStats()
+        previousIfStatsByKey = emptyMap()
+        previousTrafficSampleMs = 0L
         val data = repository.fetchTraffic()
-        _uiState.update { it.copy(traffic = data) }
+        previousIfStatsByKey = data.interfaces.associateBy(TrafficMetrics::interfaceKey)
+        previousTrafficSampleMs = System.currentTimeMillis()
+        _uiState.update {
+            it.copy(
+                traffic = data,
+                interfaceSpeedHistory = TrafficMetrics.appendSpeedHistory(emptyMap(), data.interfaces),
+            )
+        }
     }
 
     fun clearIpStats() = runWrite("Статистику по IP очищено") {

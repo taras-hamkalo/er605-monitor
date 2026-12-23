@@ -13,8 +13,8 @@ android {
         applicationId = "com.er605.monitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.2.5"
+        versionCode = 13
+        versionName = "0.2.6"
 
         buildConfigField("String", "GITHUB_REPO", "\"taras-hamkalo/er605-monitor\"")
 

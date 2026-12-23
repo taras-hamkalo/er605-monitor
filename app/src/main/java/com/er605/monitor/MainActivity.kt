@@ -149,8 +149,10 @@ private fun Er605MonitorApp(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onAppResumed()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppResumed()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppPaused()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -335,7 +337,7 @@ private fun Er605MonitorApp(
                 )
                 MainTab.TRAFFIC -> TrafficScreen(
                     snapshot = state.traffic,
-                    wanSpeedHistory = state.wanSpeedHistory,
+                    interfaceSpeedHistory = state.interfaceSpeedHistory,
                     isLoading = state.isLoading,
                     isActionRunning = state.isActionRunning,
                     autoRefreshSec = state.trafficAutoRefreshSec,
