@@ -227,7 +227,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 val initial = repository.startDiagnostic(type = type, target = target, iface = iface)
-                _uiState.update { it.copy(routerDiagOutput = initial.output) }
+                _uiState.update { state ->
+                    state.copy(routerDiagOutput = mergeDiagnosticOutput(state.routerDiagOutput, initial.output))
+                }
                 if (!initial.finished) {
                     var attempts = 0
                     while (isActive && attempts < 24) {
@@ -235,7 +237,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         attempts++
                         val polled = repository.pollDiagnostic(type = type, target = target, iface = iface)
                         if (polled.output.isNotBlank()) {
-                            _uiState.update { it.copy(routerDiagOutput = polled.output) }
+                            _uiState.update { state ->
+                                state.copy(
+                                    routerDiagOutput = mergeDiagnosticOutput(state.routerDiagOutput, polled.output),
+                                )
+                            }
                         }
                         if (polled.finished) break
                     }
@@ -254,6 +260,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    internal companion object {
+        fun mergeDiagnosticOutput(existing: String, incoming: String): String {
+            val inc = incoming.trimEnd('\r', '\n')
+            if (inc.isBlank()) return existing
+            if (existing.isBlank()) return inc
+            val prefix = existing.take(40)
+            if (prefix.isNotEmpty() && inc.startsWith(prefix)) return inc
+            if (existing.endsWith(inc)) return existing
+            return "$existing\n$inc"
         }
     }
 

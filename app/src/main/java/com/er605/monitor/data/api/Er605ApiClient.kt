@@ -604,7 +604,8 @@ class Er605ApiClient(
                 dns2 = iface.dns2,
                 macaddr = iface.macaddr,
                 onlineState = online?.state?.ifBlank { null },
-                interfaceName = iface.name.ifBlank { iface.label.ifBlank { "WAN$wanId" } },
+                interfaceName = online?.interfaceName?.ifBlank { null }
+                    ?: iface.name.ifBlank { "WAN$wanId" },
                 onlineMode = online?.mode.orEmpty(),
                 onlineTarget = listOf(online?.dns.orEmpty(), online?.gateway.orEmpty())
                     .firstOrNull { it.isNotBlank() && it != "0.0.0.0" }
@@ -644,7 +645,8 @@ class Er605ApiClient(
 
     /**
      * Starts a router-side Ping or Traceroute diagnostic via `/admin/diagnostic?form=diag`.
-     * Automatically falls back from `start` to `set` if the firmware expects `set`.
+     * ER605's `diagnostic.lua` expects `iface` (exact zone name like `WAN1`, `WAN2`, `LAN`),
+     * `ipaddr`, `type`, and `type_hidden`, alongside the form fields (`ipaddr_ping`/`iface_ping`).
      */
     suspend fun startDiagnostic(
         type: DiagnosticType,
@@ -655,10 +657,12 @@ class Er605ApiClient(
         maxTtl: Int = 20,
     ): DiagnosticPollResult {
         val cleanTarget = target.trim()
-        val cleanIface = iface.trim().ifBlank { "auto" }
+        val cleanIface = iface.trim().ifBlank { "WAN1" }
         val params = buildJsonObject {
             put("type", type.apiCode)
+            put("type_hidden", type.apiCode)
             put("ipaddr", cleanTarget)
+            put("iface", cleanIface)
             if (type == DiagnosticType.PING) {
                 put("ipaddr_ping", cleanTarget)
                 put("iface_ping", cleanIface)
@@ -685,10 +689,12 @@ class Er605ApiClient(
         iface: String,
     ): DiagnosticPollResult {
         val cleanTarget = target.trim()
-        val cleanIface = iface.trim().ifBlank { "auto" }
+        val cleanIface = iface.trim().ifBlank { "WAN1" }
         val params = buildJsonObject {
             put("type", type.apiCode)
+            put("type_hidden", type.apiCode)
             put("ipaddr", cleanTarget)
+            put("iface", cleanIface)
             if (type == DiagnosticType.PING) {
                 put("ipaddr_ping", cleanTarget)
                 put("iface_ping", cleanIface)

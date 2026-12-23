@@ -7,12 +7,31 @@ import com.er605.monitor.data.monitor.FailoverDetector
 import com.er605.monitor.data.monitor.ProviderBaseline
 import com.er605.monitor.data.network.PublicIpInfo
 import com.er605.monitor.data.repository.buildDeviceIdentityMap
+import com.er605.monitor.ui.MainViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class V020FeaturesTest {
+
+    @Test
+    fun mergeDiagnosticOutputHandlesCumulativeAndIncrementalChunks() {
+        // Incremental chunks get appended
+        val first = MainViewModel.mergeDiagnosticOutput("", "PING 8.8.8.8: 64 data bytes\n")
+        assertEquals("PING 8.8.8.8: 64 data bytes", first)
+
+        val second = MainViewModel.mergeDiagnosticOutput(first, "64 bytes from 8.8.8.8: seq=0 time=11.4 ms")
+        assertEquals("PING 8.8.8.8: 64 data bytes\n64 bytes from 8.8.8.8: seq=0 time=11.4 ms", second)
+
+        // Cumulative buffer replaces cleanly without duplication
+        val fullBuffer = "PING 8.8.8.8: 64 data bytes\n64 bytes from 8.8.8.8: seq=0 time=11.4 ms\n64 bytes from 8.8.8.8: seq=1 time=10.8 ms"
+        val merged = MainViewModel.mergeDiagnosticOutput(second, fullBuffer)
+        assertEquals(fullBuffer, merged)
+
+        // Duplicate trailing poll is ignored
+        assertEquals(merged, MainViewModel.mergeDiagnosticOutput(merged, "64 bytes from 8.8.8.8: seq=1 time=10.8 ms"))
+    }
 
     @Test
     fun failoverDetectorIgnoresFirstObservationAndSameProviderIpRenewal() {

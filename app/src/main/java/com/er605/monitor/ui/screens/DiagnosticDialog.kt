@@ -54,19 +54,28 @@ fun DiagnosticDialog(
     onStop: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var selectedType by remember { mutableStateOf(DiagnosticType.PING) }
-    var target by remember { mutableStateOf("1.1.1.1") }
-    var selectedIface by remember { mutableStateOf("auto") }
-
     val ifaceOptions = remember(wans) {
         buildList {
-            add("auto" to "Auto")
             wans.forEach { wan ->
-                val value = wan.interfaceName.ifBlank { wan.label.ifBlank { "WAN${wan.wanId}" } }
-                add(value to wan.label.ifBlank { value })
+                val value = wan.interfaceName.ifBlank { "WAN${wan.wanId}" }
+                val label = if (wan.isUp) wan.label.ifBlank { value } else "${wan.label.ifBlank { value }} (DOWN)"
+                add(value to label)
             }
+            if (isEmpty()) {
+                add("WAN1" to "WAN1")
+            }
+            add("LAN" to "LAN")
         }
     }
+
+    val defaultIface = remember(wans, ifaceOptions) {
+        wans.firstOrNull { it.isUp }?.let { it.interfaceName.ifBlank { "WAN${it.wanId}" } }
+            ?: ifaceOptions.first().first
+    }
+
+    var selectedType by remember { mutableStateOf(DiagnosticType.PING) }
+    var target by remember { mutableStateOf("1.1.1.1") }
+    var selectedIface by remember(defaultIface) { mutableStateOf(defaultIface) }
 
     AlertDialog(
         onDismissRequest = {
