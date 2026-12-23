@@ -457,15 +457,24 @@ class Er605ApiClient(
                     if (!resp.isSuccessful && rawBody.isBlank()) {
                         throw Er605Exception.NetworkError("HTTP ${resp.code} [$redactedPath]")
                     }
-                    // Parse JSON regardless of Content-Type (ER605 sends text/html or text/plain)
+                    // Parse JSON regardless of Content-Type (ER605 sends text/html or text/plain).
+                    // Fallback escapes raw control chars (e.g. unescaped \n inside diagnostic my_result).
+                    val trimmed = rawBody.trim()
                     try {
-                        Er605Json.decodeFromString(Er605Envelope.serializer(), rawBody.trim())
-                    } catch (parseErr: Exception) {
-                        throw Er605Exception.ServerLuaError(
-                            httpCode = resp.code,
-                            bodySnippet = SafeRedactor.redactPayload(rawBody),
-                            endpointPath = redactedPath,
-                        )
+                        Er605Json.decodeFromString(Er605Envelope.serializer(), trimmed)
+                    } catch (_: Exception) {
+                        try {
+                            Er605Json.decodeFromString(
+                                Er605Envelope.serializer(),
+                                sanitizeJsonControlChars(trimmed),
+                            )
+                        } catch (_: Exception) {
+                            throw Er605Exception.ServerLuaError(
+                                httpCode = resp.code,
+                                bodySnippet = SafeRedactor.redactPayload(rawBody),
+                                endpointPath = redactedPath,
+                            )
+                        }
                     }
                 }
             }

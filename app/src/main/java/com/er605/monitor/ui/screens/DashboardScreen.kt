@@ -568,7 +568,7 @@ private fun ActiveExitProviderCard(
                             .background(exitMatch.badgeColor)
                     )
                     Text(
-                        text = "Активний вихід в інтернет",
+                        text = "Вихід в інтернет",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -703,8 +703,14 @@ private fun WanCard(
                             .clip(CircleShape)
                             .background(statusColor)
                     )
+                    val isCgnat = wan.isUp && PublicIpLookupService.isCgnatIpv4(wan.ipaddr)
+                    val wanHeader = buildList {
+                        add(wan.label)
+                        if (wan.proto.isNotBlank()) add(wan.proto.uppercase())
+                        if (isCgnat) add("CGNAT")
+                    }.joinToString(" · ")
                     Text(
-                        text = "${wan.label} · ${wan.proto.uppercase()}",
+                        text = wanHeader,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -777,13 +783,8 @@ private fun WanCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val ipLabel = when {
-                    wan.ipaddr.isBlank() -> "—"
-                    PublicIpLookupService.isCgnatIpv4(wan.ipaddr) -> "${wan.ipaddr} (CGNAT)"
-                    else -> wan.ipaddr
-                }
                 Text(
-                    text = "IP: $ipLabel",
+                    text = "IP: ${wan.ipaddr.ifBlank { "—" }}",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,

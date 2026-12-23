@@ -1,19 +1,39 @@
 package com.er605.monitor
 
+import com.er605.monitor.data.api.Er605Json
+import com.er605.monitor.data.api.sanitizeJsonControlChars
 import com.er605.monitor.data.model.ArpEntry
 import com.er605.monitor.data.model.DhcpClient
 import com.er605.monitor.data.model.DhcpReservation
+import com.er605.monitor.data.model.Er605Envelope
 import com.er605.monitor.data.monitor.FailoverDetector
 import com.er605.monitor.data.monitor.ProviderBaseline
 import com.er605.monitor.data.network.PublicIpInfo
 import com.er605.monitor.data.repository.buildDeviceIdentityMap
 import com.er605.monitor.ui.MainViewModel
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class V020FeaturesTest {
+
+    @Test
+    fun sanitizeJsonControlCharsDecodesRawNewlinesInDiagnosticOutput() {
+        val rawLuaJson = "{ \"id\":1, \"result\":{ \"type\":\"1\", \"ipaddr\":\"yahoo.com\", \"iface\":\"WAN2\", \"my_result\":\"traceroute to yahoo.com (98.137.11.163), 20 hops max\n 1\t100.76.255.255  1.8 ms\r\n 2\t185.209.40.1  4.2 ms\n\", \"finish\":\"1\" }, \"error_code\":\"0\" }"
+        val sanitized = sanitizeJsonControlChars(rawLuaJson)
+        val env = Er605Json.decodeFromString(Er605Envelope.serializer(), sanitized)
+
+        assertEquals("0", env.errorCode)
+        val myResult = env.result?.jsonObject?.get("my_result")?.jsonPrimitive?.contentOrNull.orEmpty()
+        assertTrue(myResult.contains("traceroute to yahoo.com"))
+        assertTrue(myResult.contains("100.76.255.255"))
+        assertTrue(myResult.contains("\n"))
+    }
 
     @Test
     fun mergeDiagnosticOutputHandlesCumulativeAndIncrementalChunks() {

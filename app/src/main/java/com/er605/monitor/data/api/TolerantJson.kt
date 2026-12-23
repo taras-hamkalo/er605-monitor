@@ -153,6 +153,47 @@ fun decodeTolerantRawObjects(element: JsonElement?): List<JsonObject> {
 }
 
 /**
+ * Escapes raw unescaped control characters (such as literal `\n`, `\r`, `\t`) that ER605's Lua CGI
+ * embeds directly inside JSON string literals (notably in `diagnostic?form=diag` `my_result`).
+ */
+fun sanitizeJsonControlChars(raw: String): String {
+    val sb = StringBuilder(raw.length + 32)
+    var inString = false
+    var escaped = false
+    for (ch in raw) {
+        if (inString) {
+            if (escaped) {
+                sb.append(ch)
+                escaped = false
+            } else {
+                when (ch) {
+                    '\\' -> {
+                        sb.append(ch)
+                        escaped = true
+                    }
+                    '"' -> {
+                        sb.append(ch)
+                        inString = false
+                    }
+                    '\n' -> sb.append("\\n")
+                    '\r' -> sb.append("\\r")
+                    '\t' -> sb.append("\\t")
+                    else -> if (ch.code < 0x20) {
+                        sb.append("\\u%04x".format(ch.code))
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+            }
+        } else {
+            if (ch == '"') inString = true
+            sb.append(ch)
+        }
+    }
+    return sb.toString()
+}
+
+/**
  * Scrubs `stok` tokens from URLs and sensitive credentials/keys from diagnostic messages.
  */
 object SafeRedactor {
