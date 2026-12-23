@@ -458,7 +458,7 @@ class Er605ApiClient(
                         throw Er605Exception.NetworkError("HTTP ${resp.code} [$redactedPath]")
                     }
                     // Parse JSON regardless of Content-Type (ER605 sends text/html or text/plain).
-                    // Fallback escapes raw control chars (e.g. unescaped \n inside diagnostic my_result).
+                    // Fallback repairs malformed Lua JSON and extracts diagnostic my_result directly if needed.
                     val trimmed = rawBody.trim()
                     try {
                         Er605Json.decodeFromString(Er605Envelope.serializer(), trimmed)
@@ -468,10 +468,18 @@ class Er605ApiClient(
                                 Er605Envelope.serializer(),
                                 sanitizeJsonControlChars(trimmed),
                             )
-                        } catch (_: Exception) {
+                        } catch (sanitizedErr: Exception) {
+                            if (redactedPath.contains("diagnostic?form=diag")) {
+                                tryExtractDiagnosticEnvelope(trimmed)?.let { return@withContext it }
+                            }
+                            val errHint = sanitizedErr.message?.take(100).orEmpty()
                             throw Er605Exception.ServerLuaError(
                                 httpCode = resp.code,
-                                bodySnippet = SafeRedactor.redactPayload(rawBody),
+                                bodySnippet = if (errHint.isNotBlank()) {
+                                    "($errHint) ${SafeRedactor.redactPayload(rawBody)}"
+                                } else {
+                                    SafeRedactor.redactPayload(rawBody)
+                                },
                                 endpointPath = redactedPath,
                             )
                         }

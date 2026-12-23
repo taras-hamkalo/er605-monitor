@@ -153,44 +153,104 @@ fun decodeTolerantRawObjects(element: JsonElement?): List<JsonObject> {
 }
 
 /**
- * Escapes raw unescaped control characters (such as literal `\n`, `\r`, `\t`) that ER605's Lua CGI
- * embeds directly inside JSON string literals (notably in `diagnostic?form=diag` `my_result`).
+ * Repairs common malformed JSON quirks produced by ER605's Lua CGI serializer:
+ * - raw unescaped control chars (`\n`, `\r`, `\t`, `< 0x20`) inside string literals
+ * - invalid backslash escape sequences (e.g. `\` followed by literal newline or non-JSON escape)
+ * - trailing commas before `}` or `]`
  */
 fun sanitizeJsonControlChars(raw: String): String {
     val sb = StringBuilder(raw.length + 32)
     var inString = false
-    var escaped = false
-    for (ch in raw) {
+    var i = 0
+    while (i < raw.length) {
+        val ch = raw[i]
         if (inString) {
-            if (escaped) {
-                sb.append(ch)
-                escaped = false
-            } else {
-                when (ch) {
-                    '\\' -> {
-                        sb.append(ch)
-                        escaped = true
-                    }
-                    '"' -> {
-                        sb.append(ch)
-                        inString = false
-                    }
-                    '\n' -> sb.append("\\n")
-                    '\r' -> sb.append("\\r")
-                    '\t' -> sb.append("\\t")
-                    else -> if (ch.code < 0x20) {
-                        sb.append("\\u%04x".format(ch.code))
+            when (ch) {
+                '\\' -> {
+                    if (i + 1 < raw.length) {
+                        val next = raw[i + 1]
+                        val validEscape = next == '"' || next == '\\' || next == '/' ||
+                            next == 'b' || next == 'f' || next == 'n' ||
+                            next == 'r' || next == 't' || next == 'u'
+                        if (validEscape) {
+                            sb.append('\\').append(next)
+                            i += 2
+                            continue
+                        } else {
+                            // Escape lone/invalid backslash; let next char be processed normally
+                            sb.append("\\\\")
+                            i++
+                            continue
+                        }
                     } else {
-                        sb.append(ch)
+                        sb.append("\\\\")
                     }
+                }
+                '"' -> {
+                    sb.append(ch)
+                    inString = false
+                }
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> if (ch.code < 0x20) {
+                    sb.append("\\u%04x".format(ch.code))
+                } else {
+                    sb.append(ch)
                 }
             }
         } else {
             if (ch == '"') inString = true
             sb.append(ch)
         }
+        i++
     }
-    return sb.toString()
+    return sb.toString().replace(Regex(""",(\s*[}\]])"""), "$1")
+}
+
+/**
+ * Last-resort extractor for `/admin/diagnostic?form=diag` when ER605's Lua embeds unescaped quotes
+ * or otherwise malformed JSON around `"my_result"`.
+ */
+fun tryExtractDiagnosticEnvelope(raw: String): com.er605.monitor.data.model.Er605Envelope? {
+    val marker = Regex(""""my_result"\s*:\s*"""").find(raw) ?: return null
+    val contentStart = marker.range.last + 1
+    val tail = raw.substring(contentStart)
+
+    // Find the closing boundary of my_result before the next JSON key or closing object brace
+    val endMatch = Regex(""""\s*,\s*"(?:finish|error_code|type|ipaddr|iface|count|pktsize|ttl)"|"\s*\}\s*,\s*"error_code"|"\s*\}\s*\}""").find(tail)
+    val rawOutput = if (endMatch != null) {
+        tail.substring(0, endMatch.range.first)
+    } else {
+        tail.substringBeforeLast('"')
+    }
+
+    val cleanedOutput = rawOutput
+        .replace("\\r\\n", "\n")
+        .replace("\\n", "\n")
+        .replace("\\r", "")
+        .replace("\\t", "\t")
+        .replace("\\\"", "\"")
+        .replace("\\\\", "\\")
+
+    val finishMatch = Regex(""""finish"\s*:\s*"?([a-zA-Z0-9]+)"?""").find(raw)
+    val finishRaw = finishMatch?.groupValues?.getOrNull(1)?.lowercase()
+    val finished = finishRaw in setOf("1", "true", "on", "yes")
+
+    val errorMatch = Regex(""""error_code"\s*:\s*"?([0-9]+)"?""").find(raw)
+    val errorCode = errorMatch?.groupValues?.getOrNull(1) ?: "0"
+
+    val resultObj = JsonObject(
+        mapOf(
+            "my_result" to JsonPrimitive(cleanedOutput),
+            "finish" to JsonPrimitive(if (finished) "1" else "0"),
+        )
+    )
+    return com.er605.monitor.data.model.Er605Envelope(
+        id = 1,
+        result = resultObj,
+        errorCode = errorCode,
+    )
 }
 
 /**

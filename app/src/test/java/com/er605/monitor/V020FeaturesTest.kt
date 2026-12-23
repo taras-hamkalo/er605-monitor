@@ -2,6 +2,7 @@ package com.er605.monitor
 
 import com.er605.monitor.data.api.Er605Json
 import com.er605.monitor.data.api.sanitizeJsonControlChars
+import com.er605.monitor.data.api.tryExtractDiagnosticEnvelope
 import com.er605.monitor.data.model.ArpEntry
 import com.er605.monitor.data.model.DhcpClient
 import com.er605.monitor.data.model.DhcpReservation
@@ -24,7 +25,7 @@ class V020FeaturesTest {
 
     @Test
     fun sanitizeJsonControlCharsDecodesRawNewlinesInDiagnosticOutput() {
-        val rawLuaJson = "{ \"id\":1, \"result\":{ \"type\":\"1\", \"ipaddr\":\"yahoo.com\", \"iface\":\"WAN2\", \"my_result\":\"traceroute to yahoo.com (98.137.11.163), 20 hops max\n 1\t100.76.255.255  1.8 ms\r\n 2\t185.209.40.1  4.2 ms\n\", \"finish\":\"1\" }, \"error_code\":\"0\" }"
+        val rawLuaJson = "{ \"id\":1, \"result\":{ \"type\":\"1\", \"ipaddr\":\"yahoo.com\", \"iface\":\"WAN2\", \"my_result\":\"traceroute to yahoo.com (98.137.11.163), 20 hops max\n 1\t100.76.255.255  1.8 ms\r\n 2\t185.209.40.1  4.2 ms\\\n\", \"finish\":\"1\", }, \"error_code\":\"0\" }"
         val sanitized = sanitizeJsonControlChars(rawLuaJson)
         val env = Er605Json.decodeFromString(Er605Envelope.serializer(), sanitized)
 
@@ -33,6 +34,18 @@ class V020FeaturesTest {
         assertTrue(myResult.contains("traceroute to yahoo.com"))
         assertTrue(myResult.contains("100.76.255.255"))
         assertTrue(myResult.contains("\n"))
+    }
+
+    @Test
+    fun tryExtractDiagnosticEnvelopeHandlesSeverelyMalformedDiagnosticJson() {
+        val broken = """{ "id":1, "result":{ "type":"1", "ipaddr":"yahoo.com", "iface":"WAN1", "my_result":"traceroute to yahoo.com (98.137.11.164), 20 hops max\n 1  "gw" 100.65.0.1 1.2 ms\n 2  * * *", "finish":"0" }, "error_code":"0" }"""
+        val env = tryExtractDiagnosticEnvelope(broken)
+        assertNotNull(env)
+        assertEquals("0", env?.errorCode)
+        val output = env?.result?.jsonObject?.get("my_result")?.jsonPrimitive?.contentOrNull.orEmpty()
+        assertTrue(output.contains("traceroute to yahoo.com"))
+        assertTrue(output.contains("100.65.0.1"))
+        assertEquals("0", env?.result?.jsonObject?.get("finish")?.jsonPrimitive?.contentOrNull)
     }
 
     @Test
