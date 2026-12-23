@@ -51,6 +51,7 @@ fun AppAboutAndUpdateDialog(
     onBiometricCriticalChange: (Boolean) -> Unit,
     onFailoverAlertsChange: (Boolean) -> Unit,
     onTestFailoverNotification: () -> Unit,
+    onShowConnectionDiagnosticsChange: (Boolean) -> Unit,
     onUpdateRepoChange: (String) -> Unit,
     onCheckUpdate: () -> Unit,
     onDownloadAndInstall: () -> Unit,
@@ -143,7 +144,7 @@ fun AppAboutAndUpdateDialog(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = "Сповіщення про Failover",
+                                text = "Сповіщення та інтерфейс",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -162,6 +163,12 @@ fun AppAboutAndUpdateDialog(
                                 Text("Надіслати тестове сповіщення")
                             }
                         }
+                        SettingSwitchRow(
+                            title = "Діагностика підключення",
+                            subtitle = "Показувати кнопку перевірки API на екрані входу",
+                            checked = state.showConnectionDiagnostics,
+                            onCheckedChange = onShowConnectionDiagnosticsChange,
+                        )
                     }
                 }
 

@@ -173,6 +173,7 @@ private fun Er605MonitorApp(
             onBiometricCriticalChange = viewModel::setBiometricOnCriticalActions,
             onFailoverAlertsChange = handleFailoverToggle,
             onTestFailoverNotification = viewModel::sendTestFailoverNotification,
+            onShowConnectionDiagnosticsChange = viewModel::setShowConnectionDiagnostics,
             onUpdateRepoChange = viewModel::onUpdateRepoChange,
             onCheckUpdate = viewModel::checkForUpdates,
             onDownloadAndInstall = viewModel::downloadAndInstallUpdate,
@@ -208,7 +209,6 @@ private fun Er605MonitorApp(
                     "Підтвердьте відбитком пальця для входу в роутер",
                 ) { viewModel.login() }
             },
-            onEnterDemo = viewModel::enterDemoMode,
             onTrustCert = viewModel::trustCertificateAndRetryLogin,
             onDismissTofu = viewModel::dismissTofuPrompt,
             onOpenAbout = viewModel::openAboutDialog,
@@ -231,8 +231,7 @@ private fun Er605MonitorApp(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = (if (state.isDemoMode) "DEMO · ${state.routerLabel}" else state.routerLabel) +
-                                    " · v${BuildConfig.VERSION_NAME}",
+                                text = "${state.routerLabel} · v${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

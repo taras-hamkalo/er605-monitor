@@ -16,7 +16,6 @@ import com.er605.monitor.data.monitor.FailoverMonitorScheduler
 import com.er605.monitor.data.monitor.FailoverNotificationHelper
 import com.er605.monitor.data.network.PublicIpInfo
 import com.er605.monitor.data.network.PublicIpLookupService
-import com.er605.monitor.data.repository.DemoRouterRepository
 import com.er605.monitor.data.repository.LiveRouterRepository
 import com.er605.monitor.data.repository.RouterRepository
 import com.er605.monitor.data.security.CertificateInfo
@@ -53,7 +52,6 @@ sealed interface TofuPrompt {
 
 data class AppUiState(
     val isLoggedIn: Boolean = false,
-    val isDemoMode: Boolean = false,
     val routerLabel: String = "",
     val selectedTab: MainTab = MainTab.DASHBOARD,
 
@@ -74,6 +72,7 @@ data class AppUiState(
     val biometricOnLogin: Boolean = false,
     val biometricOnCriticalActions: Boolean = false,
     val failoverAlertsEnabled: Boolean = false,
+    val showConnectionDiagnostics: Boolean = false,
     val updateRepo: String = BuildConfig.GITHUB_REPO,
     val isCheckingUpdate: Boolean = false,
     val isDownloadingUpdate: Boolean = false,
@@ -135,6 +134,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val bioLogin = appPrefs.getBoolean("biometric_on_login", false)
         val bioCritical = appPrefs.getBoolean("biometric_on_critical", false)
         val failoverEnabled = appPrefs.getBoolean("failover_alerts_enabled", false)
+        val showDiag = appPrefs.getBoolean("show_connection_diagnostics", false)
         if (failoverEnabled) {
             FailoverMonitorScheduler.schedule(application)
         }
@@ -148,6 +148,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 biometricOnLogin = bioLogin,
                 biometricOnCriticalActions = bioCritical,
                 failoverAlertsEnabled = failoverEnabled,
+                showConnectionDiagnostics = showDiag,
             )
         }
     }
@@ -174,15 +175,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(biometricOnCriticalActions = enabled) }
     }
 
+    fun setShowConnectionDiagnostics(enabled: Boolean) {
+        appPrefs.edit().putBoolean("show_connection_diagnostics", enabled).apply()
+        _uiState.update { it.copy(showConnectionDiagnostics = enabled) }
+    }
+
     fun setFailoverAlertsEnabled(enabled: Boolean) {
         appPrefs.edit().putBoolean("failover_alerts_enabled", enabled).apply()
         val ctx = getApplication<Application>()
         if (enabled) {
             FailoverMonitorScheduler.schedule(ctx)
             _uiState.value.activePublicIp?.let { current ->
-                if (!_uiState.value.isDemoMode) {
-                    FailoverMonitorScheduler.recordObservedWifiProvider(ctx, current, allowNotify = false)
-                }
+                FailoverMonitorScheduler.recordObservedWifiProvider(ctx, current, allowNotify = false)
             }
         } else {
             FailoverMonitorScheduler.cancel(ctx)
@@ -487,7 +491,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isAuthenticating = false,
                         isLoggedIn = true,
-                        isDemoMode = false,
                         routerLabel = repository.routerLabel,
                         selectedTab = MainTab.DASHBOARD,
                         errorBanner = null,
@@ -527,22 +530,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun enterDemoMode() {
-        repository = DemoRouterRepository()
-        _uiState.update {
-            it.copy(
-                isLoggedIn = true,
-                isDemoMode = true,
-                routerLabel = repository.routerLabel,
-                selectedTab = MainTab.DASHBOARD,
-                loginError = null,
-                errorBanner = null,
-                snackbarMessage = "Увімкнено демо-режим (дані ER605 v2.20 локальні)",
-            )
-        }
-        refreshCurrentTab()
-    }
-
     fun logout() {
         stopAutoRefresh()
         publicIpJob?.cancel()
@@ -552,13 +539,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isLoggedIn = false,
-                    isDemoMode = false,
                     dashboard = null,
                     activePublicIp = null,
                     wanIspMap = emptyMap(),
                     isLoadingPublicIp = false,
                     publicIpError = null,
                     traffic = null,
+                    wanSpeedHistory = emptyList(),
                     clients = null,
                     vpn = null,
                     logs = null,
@@ -648,54 +635,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun refreshPublicIpInfo(wansOverride: List<WanSummary>? = null) {
         val wans = wansOverride ?: _uiState.value.dashboard?.wans.orEmpty()
-        val isDemo = _uiState.value.isDemoMode
         publicIpJob?.cancel()
         publicIpJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingPublicIp = true, publicIpError = null) }
-
-            if (isDemo) {
-                delay(250L)
-                val upWans = wans.filter { it.isUp }
-                val demoIspMap = buildMap {
-                    wans.forEach { wan ->
-                        if (wan.isUp) {
-                            put(
-                                wan.wanId,
-                                if (wan.wanId == 1) {
-                                    PublicIpInfo(
-                                        ip = wan.ipaddr.ifBlank { "185.209.42.118" },
-                                        isp = "Kyivstar PJSC",
-                                        asn = "AS15895",
-                                        countryCode = "UA",
-                                        city = "Lviv",
-                                        source = "demo",
-                                    )
-                                } else {
-                                    PublicIpInfo(
-                                        ip = "98.97.144.61",
-                                        isp = "SpaceX Starlink",
-                                        asn = "AS14593",
-                                        countryCode = "PL",
-                                        city = "Warsaw",
-                                        source = "demo",
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-                val primaryUp = upWans.firstOrNull { it.wanId == 1 } ?: upWans.firstOrNull()
-                val activeInfo = primaryUp?.let { demoIspMap[it.wanId] }
-                _uiState.update {
-                    it.copy(
-                        isLoadingPublicIp = false,
-                        activePublicIp = activeInfo,
-                        wanIspMap = demoIspMap,
-                        publicIpError = if (activeInfo == null) "Немає активного WAN-з'єднання" else null,
-                    )
-                }
-                return@launch
-            }
 
             var exitInfo: PublicIpInfo? = null
             var exitError: String? = null
@@ -932,17 +874,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun rebootRouter() = runWrite("Перезавантаження ER605 запущено (зачекайте ~60с)") {
         repository.rebootRouter()
-        if (!repository.isDemoMode) {
-            apiClient.clearLocalSession()
-            _uiState.update {
-                it.copy(
-                    isLoggedIn = false,
-                    loginError = "Роутер перезавантажується. Увійдіть повторно через ~60 секунд.",
-                )
-            }
-        } else {
-            val data = repository.fetchDashboard()
-            _uiState.update { it.copy(dashboard = data) }
+        apiClient.clearLocalSession()
+        _uiState.update {
+            it.copy(
+                isLoggedIn = false,
+                loginError = "Роутер перезавантажується. Увійдіть повторно через ~60 секунд.",
+            )
         }
     }
 

@@ -67,7 +67,6 @@ fun LoginScreen(
     onRememberChange: (Boolean) -> Unit,
     onLogin: () -> Unit,
     onBiometricLogin: () -> Unit,
-    onEnterDemo: () -> Unit,
     onTrustCert: () -> Unit,
     onDismissTofu: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -256,27 +255,21 @@ fun LoginScreen(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = onEnterDemo,
-                        enabled = !state.isAuthenticating,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Відкрити Демо-режим (без роутера)")
-                    }
-
-                    TextButton(
-                        onClick = onRunDiagnostics,
-                        enabled = !state.isAuthenticating && !state.isRunningDiagnostics,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (state.isRunningDiagnostics) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.size(6.dp))
-                            Text("Перевірка ендпоінтів...")
-                        } else {
-                            Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Діагностика підключення")
+                    if (state.showConnectionDiagnostics) {
+                        TextButton(
+                            onClick = onRunDiagnostics,
+                            enabled = !state.isAuthenticating && !state.isRunningDiagnostics,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (state.isRunningDiagnostics) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.size(6.dp))
+                                Text("Перевірка ендпоінтів...")
+                            } else {
+                                Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Діагностика підключення")
+                            }
                         }
                     }
                 }
@@ -292,7 +285,7 @@ fun LoginScreen(
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = onOpenAbout) {
                 Text(
-                    text = "Версія v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) · Перевірити оновлення",
+                    text = "Налаштування та версія v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
